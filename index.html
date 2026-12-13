@@ -1,0 +1,512 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Brew and Bloom (BnB) — Stok &amp; Keuangan</title>
+  <meta name="description" content="Aplikasi pencatatan keuangan dan stok barang kafe BnB (Brew and Bloom) Wonogiri">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>☕</text></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+  <link rel="stylesheet" href="style.css">
+  <script>
+    (function () {
+      const saved = localStorage.getItem('bnb_theme');
+      const theme = saved || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      document.documentElement.dataset.bsTheme = theme;
+    })();
+  </script>
+</head>
+<body>
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <div id="loading" class="auth-screen">
+    <div class="text-center">
+      <div class="spinner-border text-secondary mb-2" role="status"></div>
+      <p class="muted mb-0">Memuat Brew and Bloom…</p>
+    </div>
+  </div>
+
+  <!-- VIEW: SETUP / ERROR KONFIGURASI -->
+  <section id="view-setup" class="auth-screen" hidden>
+    <div class="login-card">
+      <div class="auth-brand">
+        <div class="logo-badge"><i class="bi bi-exclamation-triangle-fill"></i></div>
+        <h1 id="setup-title">Konfigurasi Belum Diisi</h1>
+      </div>
+      <p id="setup-text" class="muted text-center mb-0">
+        Buka <code>config.js</code>, isi <code>SUPABASE_URL</code> dan <code>SUPABASE_ANON_KEY</code>, lalu muat ulang halaman.
+      </p>
+      <button type="button" class="btn btn-primary w-100" onclick="location.reload()">
+        <i class="bi bi-arrow-clockwise"></i> Muat Ulang
+      </button>
+    </div>
+  </section>
+
+  <!-- VIEW: LOGIN / DAFTAR -->
+  <section id="view-login" class="auth-screen" hidden>
+    <form id="form-login" class="login-card" novalidate>
+      <div class="auth-brand">
+        <div class="logo-badge"><i class="bi bi-cup-hot-fill"></i></div>
+        <h1>Brew and Bloom</h1>
+        <p class="muted mb-0" id="login-sub">Pencatatan Keuangan &amp; Stok Kafe</p>
+      </div>
+
+      <div class="auth-tabs" id="auth-tabs">
+        <button type="button" class="active" data-auth-mode="login">Masuk</button>
+        <button type="button" data-auth-mode="register">Daftar Akun</button>
+      </div>
+
+      <div id="role-info" class="role-pill staff" hidden></div>
+      <div id="auth-alert" class="auth-alert err" hidden></div>
+
+      <label class="field" id="lbl-name" hidden>
+        Nama Lengkap
+        <input type="text" id="login-name" placeholder="Contoh: Budi (Barista)" autocomplete="name">
+      </label>
+
+      <label class="field">
+        Email
+        <input type="email" id="login-email" placeholder="nama@email.com" required autocomplete="username">
+      </label>
+
+      <label class="field">
+        Kata Sandi
+        <div class="input-pass-wrap">
+          <input type="password" id="login-pass" placeholder="Minimal 6 karakter" required minlength="6" autocomplete="current-password">
+          <button type="button" class="input-pass-toggle" id="toggle-pass" aria-label="Tampilkan kata sandi">
+            <i class="bi bi-eye"></i>
+          </button>
+        </div>
+      </label>
+
+      <button class="btn btn-primary w-100" type="submit" id="login-submit">
+        <span class="btn-label">Masuk</span>
+      </button>
+
+      <p class="muted text-center mb-0" id="auth-footnote" style="font-size:0.78rem;">
+        Akun pertama otomatis menjadi <strong>Pemilik</strong>. Akun berikutnya menjadi <strong>Karyawan</strong>.
+      </p>
+    </form>
+  </section>
+
+  <!-- VIEW: APLIKASI UTAMA -->
+  <div id="view-app" hidden>
+    <header class="appbar">
+      <div class="brand">
+        <div class="brand-icon"><i class="bi bi-cup-hot-fill"></i></div>
+        <div>
+          <span>Brew &amp; Bloom</span>
+          <small>Stok &amp; Keuangan Kafe</small>
+        </div>
+      </div>
+
+      <div class="appbar-right">
+        <div class="user-chip" id="who-chip">
+          <span class="avatar" id="who-avatar">?</span>
+          <span id="who-name" class="d-none d-sm-inline"></span>
+          <span class="role-tag" id="who-role"></span>
+        </div>
+        <button type="button" id="btn-theme" class="btn btn-outline-secondary btn-icon" title="Ganti tema gelap/terang">
+          <i class="bi bi-moon-stars"></i>
+        </button>
+        <button type="button" id="btn-logout" class="btn btn-outline-secondary btn-sm">
+          <i class="bi bi-box-arrow-right"></i> <span class="d-none d-sm-inline">Keluar</span>
+        </button>
+      </div>
+    </header>
+
+    <nav id="tabs">
+      <button type="button" data-tab="kasir"><i class="bi bi-receipt-cutoff"></i> Kasir</button>
+      <button type="button" data-tab="bahan"><i class="bi bi-box-seam"></i> Bahan &amp; Belanja</button>
+      <button type="button" data-tab="opname"><i class="bi bi-clipboard2-check"></i> Stock Opname</button>
+      <button type="button" data-tab="laporan" data-owner><i class="bi bi-graph-up-arrow"></i> Laporan Keuangan</button>
+      <button type="button" data-tab="atur" data-owner><i class="bi bi-sliders"></i> Pengaturan</button>
+    </nav>
+
+    <main>
+      <!-- TAB: KASIR -->
+      <section id="tab-kasir" class="tab" hidden>
+        <div id="shift-gate" class="card-box mb-3" hidden>
+          <div class="row-between mb-2">
+            <div>
+              <h3 class="section-title mb-1"><i class="bi bi-safe2 text-success"></i> Buka Kasir — Masukkan Uang Modal Awal</h3>
+              <p class="muted mb-0">Sebelum memulai transaksi penjualan hari ini, masukkan jumlah uang modal awal di laci kasir.</p>
+            </div>
+          </div>
+          <form id="form-shift" class="inline-form mt-2" style="box-shadow:none;padding:0;border:0;">
+            <label class="field">Uang Modal Awal (Rp)
+              <input type="number" id="shift-opening" min="0" step="any" placeholder="Contoh: 200000" required>
+            </label>
+            <label class="field">Catatan Shift (opsional)
+              <input type="text" id="shift-note" placeholder="Contoh: Shift pagi">
+            </label>
+            <button type="submit" class="btn btn-primary"><i class="bi bi-unlock-fill"></i> Mulai Transaksi</button>
+          </form>
+        </div>
+
+        <div id="shift-bar" class="shift-bar mb-3" hidden></div>
+        <div id="low-banner" class="banner" hidden></div>
+
+        <div class="pos-layout">
+          <div>
+            <div class="row-between mb-2">
+              <h3 class="section-title mb-0"><i class="bi bi-cup-straw text-success"></i> Pilih Menu</h3>
+              <input type="search" id="kasir-search" class="search-input" placeholder="Cari menu…">
+            </div>
+            <div id="menu-grid" class="menu-grid"></div>
+          </div>
+
+          <div class="cart-panel">
+            <h3 class="section-title mb-2"><i class="bi bi-bag-check"></i> Pesanan</h3>
+            <div id="cart"></div>
+            <div class="total-bar">
+              <span>Total</span>
+              <strong id="cart-total">Rp0</strong>
+            </div>
+            <button type="button" id="btn-checkout" class="btn btn-primary w-100" disabled>
+              <i class="bi bi-credit-card"></i> Checkout &amp; Bayar
+            </button>
+            <button type="button" id="btn-clear-cart" class="btn btn-outline-secondary w-100 mt-2">
+              Kosongkan Pesanan
+            </button>
+          </div>
+        </div>
+
+        <h3 class="section-title mt-4"><i class="bi bi-clock-history"></i> Penjualan Hari Ini</h3>
+        <div id="today-sales"></div>
+      </section>
+
+      <!-- TAB: BAHAN -->
+      <section id="tab-bahan" class="tab" hidden>
+        <div id="bahan-kpi" class="kpi-grid"></div>
+
+        <div class="row-between mb-2">
+          <h3 class="section-title mb-0"><i class="bi bi-boxes"></i> Daftar Stok Bahan</h3>
+          <button type="button" id="btn-add-ing" data-owner class="btn btn-primary btn-sm">
+            <i class="bi bi-plus-lg"></i> Tambah Bahan
+          </button>
+        </div>
+
+        <div class="filter-bar">
+          <div class="pill-tabs" id="bahan-cat-tabs">
+            <button type="button" class="active" data-cat="all">Semua</button>
+            <button type="button" data-cat="solid">Padat</button>
+            <button type="button" data-cat="liquid">Cair</button>
+            <button type="button" data-cat="supplies">Kebersihan</button>
+          </div>
+          <input type="search" id="bahan-search" class="search-input ms-auto" placeholder="Cari bahan…">
+        </div>
+
+        <div class="scroll"><table id="tbl-ing" class="table table-hover align-middle mb-0"></table></div>
+
+        <h3 class="section-title"><i class="bi bi-cart-plus"></i> Catat Pembelian Bahan</h3>
+        <form id="form-purchase" class="inline-form">
+          <label class="field">Bahan <select id="pur-ing" required></select></label>
+          <label class="field">Satuan Beli
+            <select id="pur-mode">
+              <option value="pack">Per Kemasan</option>
+              <option value="base">Satuan Dasar (g/ml/pcs)</option>
+            </select>
+          </label>
+          <label class="field">Jumlah <span id="pur-unit" class="muted"></span> <input type="number" id="pur-qty" min="0.01" step="any" placeholder="0" required></label>
+          <label class="field">Total Biaya (Rp) <input type="number" id="pur-cost" min="0" step="any" value="0"></label>
+          <label class="field">Update Harga HPP
+            <select id="pur-price-mode">
+              <option value="avg">Rata-rata Lama &amp; Baru</option>
+              <option value="new">Pakai Harga Baru</option>
+              <option value="keep">Pertahankan Harga Lama</option>
+            </select>
+          </label>
+          <button class="btn btn-primary" type="submit"><i class="bi bi-save"></i> Simpan Pembelian</button>
+        </form>
+        <p id="pur-preview" class="muted mt-2 mb-1"></p>
+        <div id="pur-price-alert" class="banner mt-2" hidden></div>
+
+        <h3 class="section-title"><i class="bi bi-cup-hot"></i> Produksi Bahan Sendiri (Simple Syrup, Sirup Lemon, dll.)</h3>
+        <div class="card-box">
+          <p class="muted mb-3">Buat bahan olahan sendiri dari bahan baku yang ada. Stok bahan penyusun otomatis berkurang, stok hasil jadi bertambah, dan <strong>harga dasar per gram/ml otomatis dihitung</strong>.</p>
+          <form id="form-prep">
+            <div class="inline-form" style="box-shadow:none;padding:0;border:0;">
+              <label class="field">Bahan Hasil Produksi
+                <select id="prep-target" required></select>
+              </label>
+              <label class="field">Jumlah Hasil Jadi <span id="prep-target-unit" class="muted"></span>
+                <input type="number" id="prep-output" min="0.01" step="any" placeholder="Mis. 1500" required>
+              </label>
+              <label class="field">Biaya Tambahan / Gas / Listrik (Rp)
+                <input type="number" id="prep-extra" min="0" step="any" value="0">
+              </label>
+            </div>
+
+            <div class="inline-form mt-3" style="background:var(--surface-2);box-shadow:none;">
+              <label class="field">Bahan Penyusun <select id="prep-add-ing"></select></label>
+              <label class="field">Takaran Dipakai <span id="prep-add-unit" class="muted"></span>
+                <input type="number" id="prep-add-qty" min="0.01" step="any" placeholder="Mis. 1000">
+              </label>
+              <button type="button" id="btn-prep-add" class="btn btn-outline-secondary">
+                <i class="bi bi-plus-lg"></i> Tambah Bahan
+              </button>
+            </div>
+
+            <div class="scroll mt-2"><table id="tbl-prep-items" class="table table-sm align-middle mb-0"></table></div>
+
+            <div id="prep-summary" class="kpi-grid mt-3 mb-2"></div>
+
+            <div class="row-between mt-2">
+              <label class="d-flex align-items-center gap-2" style="cursor:pointer;font-size:0.86rem;">
+                <input type="checkbox" id="prep-update-price" checked>
+                <span>Perbarui harga dasar bahan hasil jadi untuk HPP</span>
+              </label>
+              <button type="submit" class="btn btn-primary" id="btn-save-prep">
+                <i class="bi bi-check2-circle"></i> Simpan Produksi
+              </button>
+            </div>
+          </form>
+        </div>
+
+        <h3 class="section-title"><i class="bi bi-clock-history"></i> Riwayat Harga Pembelian &amp; Produksi</h3>
+        <div id="price-history-box"></div>
+      </section>
+
+      <!-- TAB: STOCK OPNAME -->
+      <section id="tab-opname" class="tab" hidden>
+        <div class="row-between mb-2">
+          <div>
+            <h3 class="section-title mb-1"><i class="bi bi-clipboard2-check"></i> Stock Opname</h3>
+            <p class="muted mb-0">Isi stok fisik (dalam satuan dasar) untuk bahan yang dihitung. Kosongkan yang tidak dihitung.</p>
+          </div>
+          <input type="search" id="opname-search" class="search-input" placeholder="Cari bahan…">
+        </div>
+
+        <div class="scroll mt-2"><table id="tbl-opname" class="table table-hover align-middle mb-0"></table></div>
+
+        <div class="inline-form mt-3">
+          <label class="field" style="flex:2 1 260px;">Catatan Opname (opsional)
+            <input type="text" id="opname-note" placeholder="Contoh: Opname akhir shift sore">
+          </label>
+          <button type="button" id="btn-save-opname" class="btn btn-primary">
+            <i class="bi bi-check2-square"></i> Simpan Stock Opname
+          </button>
+        </div>
+
+        <div id="opname-result" class="mt-3"></div>
+
+        <h3 class="section-title"><i class="bi bi-archive"></i> Riwayat Stock Opname</h3>
+        <div id="opname-history" class="card-box"></div>
+      </section>
+
+      <!-- TAB: LAPORAN (PEMILIK) -->
+      <section id="tab-laporan" class="tab" hidden>
+        <div class="row-between mb-2">
+          <h3 class="section-title mb-0"><i class="bi bi-journal-text"></i> Laporan Keuangan Harian</h3>
+          <div class="d-flex align-items-center gap-2">
+            <button type="button" id="rep-today" class="btn btn-outline-secondary btn-sm">Hari Ini</button>
+            <input type="date" id="rep-date" style="width:auto;">
+          </div>
+        </div>
+
+        <div id="rep-summary" class="kpi-grid"></div>
+
+        <div class="row g-3">
+          <div class="col-lg-5">
+            <h4 class="section-title mt-0">Menu Terjual</h4>
+            <div id="rep-menu"></div>
+          </div>
+          <div class="col-lg-7">
+            <h4 class="section-title mt-0">Catatan Kas</h4>
+            <div id="rep-cash"></div>
+          </div>
+        </div>
+
+        <h4 class="section-title">Catat Pengeluaran Lain</h4>
+        <form id="form-expense" class="inline-form">
+          <label class="field">Jumlah (Rp) <input type="number" id="exp-amount" min="1" step="any" placeholder="Contoh: 25000" required></label>
+          <label class="field">Keterangan <input type="text" id="exp-desc" placeholder="Contoh: Beli es batu / plastik" required></label>
+          <button class="btn btn-primary" type="submit"><i class="bi bi-plus-circle"></i> Simpan Pengeluaran</button>
+        </form>
+      </section>
+
+      <!-- TAB: PENGATURAN (PEMILIK) -->
+      <section id="tab-atur" class="tab" hidden>
+        <h3 class="section-title"><i class="bi bi-cup"></i> Menu dan Harga</h3>
+        <div class="scroll"><table id="tbl-menu" class="table table-hover align-middle mb-0"></table></div>
+        <form id="form-menu" class="inline-form mt-2">
+          <label class="field">Nama Menu Baru <input type="text" id="menu-name" placeholder="Contoh: Caramel Latte" required></label>
+          <label class="field">Harga Jual (Rp) <input type="number" id="menu-price" min="0" step="any" value="0"></label>
+          <button class="btn btn-primary" type="submit"><i class="bi bi-plus-lg"></i> Tambah Menu</button>
+        </form>
+
+        <h3 class="section-title"><i class="bi bi-list-check"></i> Resep Standar &amp; Hitung HPP Otomatis</h3>
+        <div class="card-box">
+          <label class="field mb-3" style="max-width:320px;">Pilih Menu
+            <select id="recipe-menu"></select>
+          </label>
+          <div class="scroll"><table id="tbl-recipe" class="table table-hover align-middle mb-0"></table></div>
+          <form id="form-recipe" class="inline-form mt-3">
+            <label class="field">Bahan <select id="recipe-ing" required></select></label>
+            <label class="field">Takaran <span id="recipe-unit" class="muted"></span> <input type="number" id="recipe-qty" min="0.01" step="any" placeholder="0" required></label>
+            <button class="btn btn-primary" type="submit"><i class="bi bi-save"></i> Tambah / Ubah</button>
+          </form>
+
+          <div id="hpp-box" class="hpp-box mt-3">
+            <div class="row-between mb-2">
+              <strong style="font-size:0.95rem;"><i class="bi bi-calculator"></i> Kalkulator HPP &amp; Margin Menu</strong>
+              <span id="hpp-margin-badge" class="status-pill ok"></span>
+            </div>
+            <div class="kpi-grid mb-2" id="hpp-summary"></div>
+            <form id="form-hpp" class="inline-form" style="box-shadow:none;padding:12px;background:var(--surface-2);">
+              <label class="field">Biaya Operasional / Porsi (Rp)
+                <input type="number" id="menu-op-cost" min="0" step="any" placeholder="Mis. 1500 (cup, es, listrik)">
+              </label>
+              <label class="field">Harga Jual Menu (Rp)
+                <input type="number" id="menu-sell-price" min="0" step="any" placeholder="Mis. 18000">
+              </label>
+              <button type="submit" class="btn btn-primary"><i class="bi bi-check2"></i> Simpan Operasional &amp; Harga</button>
+            </form>
+          </div>
+        </div>
+
+        <h3 class="section-title"><i class="bi bi-percent"></i> Batas Toleransi Selisih Opname (%)</h3>
+        <p class="muted">Selisih stok sampai persentase ini dianggap wajar (khususnya bahan cair seperti sirup dan susu).</p>
+        <form id="form-tol" class="inline-form"></form>
+
+        <h3 class="section-title"><i class="bi bi-people"></i> Akun &amp; Pendaftaran Karyawan</h3>
+        <div class="card-box">
+          <label class="d-flex align-items-center gap-2 mb-2" style="cursor:pointer;">
+            <input type="checkbox" id="signup-open">
+            <span><strong>Buka pendaftaran karyawan</strong> (akun pertama otomatis Pemilik, akun berikutnya otomatis Karyawan)</span>
+          </label>
+          <div id="users-list" class="mt-2"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- DIALOG: TAMBAH / UBAH BAHAN -->
+  <dialog id="dlg-ing">
+    <form id="form-ing">
+      <div class="row-between">
+        <h3 id="dlg-title" class="mb-0" style="font-size:1.15rem;">Bahan</h3>
+        <button type="button" id="ing-close-x" class="btn btn-outline-secondary btn-icon"><i class="bi bi-x-lg"></i></button>
+      </div>
+      <input type="hidden" id="ing-id">
+      <label class="field">Nama Bahan <input type="text" id="ing-name" required></label>
+      <div class="row g-2">
+        <div class="col-6">
+          <label class="field">Kategori
+            <select id="ing-cat">
+              <option value="solid">Padat</option>
+              <option value="liquid">Cair</option>
+              <option value="supplies">Kebersihan</option>
+            </select>
+          </label>
+        </div>
+        <div class="col-6">
+          <label class="field">Satuan Dasar
+            <select id="ing-unit">
+              <option value="g">gram (g)</option>
+              <option value="ml">mililiter (ml)</option>
+              <option value="pcs">buah (pcs)</option>
+            </select>
+          </label>
+        </div>
+      </div>
+      <label class="field">Batas Stok Minimum <input type="number" id="ing-min" min="0" step="any" value="0"></label>
+      <div class="row g-2">
+        <div class="col-6">
+          <label class="field">Isi 1 Kemasan <input type="number" id="ing-pack" min="0" step="any" placeholder="mis. 1000"></label>
+        </div>
+        <div class="col-6">
+          <label class="field">Nama Kemasan <input type="text" id="ing-packname" placeholder="botol, kg, galon"></label>
+        </div>
+      </div>
+      <label class="field">Harga Beli per Kemasan (Rp)
+        <input type="number" id="ing-packprice" min="0" step="any" value="0" placeholder="mis. 25000">
+        <span id="ing-unitprice-preview" class="muted" style="font-weight:400;"></span>
+      </label>
+      <div class="row-between mt-2">
+        <button type="button" id="ing-cancel" class="btn btn-outline-secondary">Batal</button>
+        <button type="submit" class="btn btn-primary">Simpan Bahan</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- DIALOG: CHECKOUT PEMBAYARAN (CASH / QRIS) -->
+  <dialog id="dlg-checkout">
+    <form id="form-checkout">
+      <div class="row-between">
+        <h3 class="mb-0" style="font-size:1.15rem;"><i class="bi bi-wallet2 text-success"></i> Pembayaran</h3>
+        <button type="button" id="checkout-close-x" class="btn btn-outline-secondary btn-icon"><i class="bi bi-x-lg"></i></button>
+      </div>
+
+      <div id="checkout-items" class="checkout-summary"></div>
+
+      <div class="total-bar" style="margin-top:0;">
+        <span>Total Tagihan</span>
+        <strong id="checkout-total" class="num">Rp0</strong>
+      </div>
+
+      <div>
+        <span class="d-block mb-2" style="font-size:0.84rem;font-weight:600;">Metode Pembayaran</span>
+        <div class="auth-tabs" id="pay-method-tabs">
+          <button type="button" class="active" data-pay="cash"><i class="bi bi-cash-coin"></i> Tunai (Cash)</button>
+          <button type="button" data-pay="qris"><i class="bi bi-qr-code-scan"></i> QRIS</button>
+        </div>
+      </div>
+
+      <div id="pay-cash-box">
+        <label class="field">Uang Diterima (Rp)
+          <input type="number" id="pay-cash-input" min="0" step="any" placeholder="0">
+        </label>
+        <div class="pill-tabs mt-2" id="pay-quick-btns">
+          <button type="button" data-quick="exact">Uang Pas</button>
+          <button type="button" data-quick="20000">Rp20.000</button>
+          <button type="button" data-quick="50000">Rp50.000</button>
+          <button type="button" data-quick="100000">Rp100.000</button>
+        </div>
+        <div class="row-between mt-3 p-2 rounded" style="background:var(--surface-2);border:1px solid var(--line);">
+          <span class="muted">Kembalian</span>
+          <strong id="pay-change" class="num" style="font-size:1.1rem;">Rp0</strong>
+        </div>
+      </div>
+
+      <div id="pay-qris-box" class="role-pill staff justify-content-start" hidden>
+        <i class="bi bi-qr-code-scan fs-5"></i>
+        <span>Pastikan pelanggan sudah scan QRIS &amp; nominal sesuai total tagihan sebelum konfirmasi.</span>
+      </div>
+
+      <div class="row-between mt-2">
+        <button type="button" id="checkout-cancel" class="btn btn-outline-secondary">Batal</button>
+        <button type="submit" id="btn-confirm-pay" class="btn btn-primary">
+          <i class="bi bi-check2-circle"></i> Konfirmasi &amp; Struk
+        </button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- DIALOG: STRUK BELANJA -->
+  <dialog id="dlg-receipt" style="max-width:380px;">
+    <div class="receipt-actions-top row-between mb-2 no-print">
+      <strong style="font-size:0.95rem;"><i class="bi bi-receipt"></i> Struk Transaksi</strong>
+      <button type="button" id="receipt-close-x" class="btn btn-outline-secondary btn-icon"><i class="bi bi-x-lg"></i></button>
+    </div>
+    <div id="receipt-paper" class="receipt-paper"></div>
+    <div class="row-between mt-3 no-print">
+      <button type="button" id="btn-print-receipt" class="btn btn-outline-secondary">
+        <i class="bi bi-printer"></i> Cetak Struk
+      </button>
+      <button type="button" id="btn-close-receipt" class="btn btn-primary">
+        Transaksi Baru
+      </button>
+    </div>
+  </dialog>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.js"></script>
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
