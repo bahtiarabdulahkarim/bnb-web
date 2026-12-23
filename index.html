@@ -176,8 +176,36 @@
           </div>
         </div>
 
-        <h3 class="section-title mt-4"><i class="bi bi-clock-history"></i> Penjualan Hari Ini</h3>
-        <div id="today-sales"></div>
+        <div class="row g-3 mt-3">
+          <div class="col-lg-7">
+            <h3 class="section-title mt-0"><i class="bi bi-clock-history"></i> Penjualan Hari Ini</h3>
+            <div id="today-sales"></div>
+          </div>
+          <div class="col-lg-5">
+            <h3 class="section-title mt-0"><i class="bi bi-cash-stack text-warning"></i> Pengeluaran Laci Kasir (Barista)</h3>
+            <div class="card-box">
+              <p class="muted mb-2" style="font-size:0.82rem;">Catat uang tunai yang diambil dari laci kasir (mis. beli es batu, galon, plastik). Otomatis memotong <strong>Kas Laci Seharusnya</strong>.</p>
+              <form id="form-kasir-expense" class="d-grid gap-2">
+                <div class="row g-2">
+                  <div class="col-5">
+                    <label class="field">Nominal (Rp)
+                      <input type="number" id="kasir-exp-amount" min="1" step="any" placeholder="15000" required>
+                    </label>
+                  </div>
+                  <div class="col-7">
+                    <label class="field">Keterangan
+                      <input type="text" id="kasir-exp-desc" placeholder="Beli es batu / galon" required>
+                    </label>
+                  </div>
+                </div>
+                <button class="btn btn-outline-secondary btn-sm w-100" type="submit">
+                  <i class="bi bi-dash-circle"></i> Catat Pengeluaran Laci
+                </button>
+              </form>
+              <div id="today-kasir-expenses" class="mt-3"></div>
+            </div>
+          </div>
+        </div>
       </section>
 
       <!-- TAB: BAHAN -->
@@ -214,6 +242,12 @@
           </label>
           <label class="field">Jumlah <span id="pur-unit" class="muted"></span> <input type="number" id="pur-qty" min="0.01" step="any" placeholder="0" required></label>
           <label class="field">Total Biaya (Rp) <input type="number" id="pur-cost" min="0" step="any" value="0"></label>
+          <label class="field">Sumber Dana
+            <select id="pur-wallet">
+              <option value="kas_owner">Kas / Rekening Owner</option>
+              <option value="kas_kasir">Laci Kasir (Tunai)</option>
+            </select>
+          </label>
           <label class="field">Update Harga HPP
             <select id="pur-price-mode">
               <option value="avg">Rata-rata Lama &amp; Baru</option>
@@ -317,17 +351,85 @@
             <div id="rep-menu"></div>
           </div>
           <div class="col-lg-7">
-            <h4 class="section-title mt-0">Catatan Kas</h4>
+            <div class="row-between mb-2">
+              <h4 class="section-title m-0">Catatan Arus Kas</h4>
+              <div class="pill-tabs" id="rep-wallet-tabs">
+                <button type="button" class="active" data-wallet="all">Semua</button>
+                <button type="button" data-wallet="kas_kasir">Laci Kasir</button>
+                <button type="button" data-wallet="kas_owner">Kas Owner</button>
+              </div>
+            </div>
             <div id="rep-cash"></div>
           </div>
         </div>
 
-        <h4 class="section-title">Catat Pengeluaran Lain</h4>
-        <form id="form-expense" class="inline-form">
-          <label class="field">Jumlah (Rp) <input type="number" id="exp-amount" min="1" step="any" placeholder="Contoh: 25000" required></label>
-          <label class="field">Keterangan <input type="text" id="exp-desc" placeholder="Contoh: Beli es batu / plastik" required></label>
-          <button class="btn btn-primary" type="submit"><i class="bi bi-plus-circle"></i> Simpan Pengeluaran</button>
-        </form>
+        <h3 class="section-title mt-4"><i class="bi bi-shield-lock text-success"></i> Keuangan Khusus Owner</h3>
+        <div class="card-box">
+          <div class="pill-tabs mb-3" id="owner-fin-tabs">
+            <button type="button" class="active" data-ofin="payroll"><i class="bi bi-person-badge"></i> Gaji Karyawan</button>
+            <button type="button" data-ofin="opex"><i class="bi bi-lightning-charge"></i> Biaya Operasional Owner</button>
+            <button type="button" data-ofin="transfer"><i class="bi bi-arrow-left-right"></i> Setor / Tarik Kas Laci</button>
+          </div>
+
+          <form id="form-payroll" class="inline-form" style="box-shadow:none;padding:0;border:0;">
+            <label class="field">Tanggal Bayar
+              <input type="date" id="pay-date" required>
+            </label>
+            <label class="field">Nama Karyawan
+              <input type="text" id="pay-emp" list="emp-datalist" placeholder="Contoh: Budi (Barista)" required>
+              <datalist id="emp-datalist"></datalist>
+            </label>
+            <label class="field">Nominal Gaji (Rp)
+              <input type="number" id="pay-amount" min="1" step="any" placeholder="Contoh: 1500000" required>
+            </label>
+            <label class="field" style="flex:1.5 1 200px;">Catatan / Periode
+              <input type="text" id="pay-desc" placeholder="Contoh: Gaji Des + Bonus" required>
+            </label>
+            <button class="btn btn-primary" type="submit"><i class="bi bi-check2-circle"></i> Simpan Gaji</button>
+          </form>
+
+          <form id="form-expense" class="inline-form" style="box-shadow:none;padding:0;border:0;" hidden>
+            <label class="field">Tanggal
+              <input type="date" id="exp-date" required>
+            </label>
+            <label class="field">Kategori
+              <select id="exp-cat">
+                <option value="operasional_owner">Operasional (Listrik, Sewa, WiFi)</option>
+                <option value="belanja_bahan">Belanja Bahan (Non-Stok)</option>
+                <option value="lainnya">Pengeluaran Owner Lainnya</option>
+              </select>
+            </label>
+            <label class="field">Nominal (Rp)
+              <input type="number" id="exp-amount" min="1" step="any" placeholder="Contoh: 250000" required>
+            </label>
+            <label class="field" style="flex:1.5 1 200px;">Keterangan
+              <input type="text" id="exp-desc" placeholder="Contoh: Bayar listrik bulan ini" required>
+            </label>
+            <button class="btn btn-primary" type="submit"><i class="bi bi-plus-circle"></i> Simpan Pengeluaran</button>
+          </form>
+
+          <form id="form-transfer" class="inline-form" style="box-shadow:none;padding:0;border:0;" hidden>
+            <label class="field">Arah Perpindahan Kas
+              <select id="trf-dir">
+                <option value="kasir_to_owner">Setor Tunai (Laci Kasir → Kas Owner)</option>
+                <option value="owner_to_kasir">Tambah Modal (Kas Owner → Laci Kasir)</option>
+              </select>
+            </label>
+            <label class="field">Tanggal
+              <input type="date" id="trf-date" required>
+            </label>
+            <label class="field">Nominal (Rp)
+              <input type="number" id="trf-amount" min="1" step="any" placeholder="Contoh: 500000" required>
+            </label>
+            <label class="field" style="flex:1.5 1 200px;">Catatan (opsional)
+              <input type="text" id="trf-note" placeholder="Contoh: Setoran shift sore">
+            </label>
+            <button class="btn btn-primary" type="submit"><i class="bi bi-arrow-left-right"></i> Proses Transfer</button>
+          </form>
+
+          <h4 class="section-title mt-4 mb-2" style="font-size:0.98rem;">Riwayat Gaji &amp; Keuangan Owner (Bulan Ini)</h4>
+          <div id="owner-finance-list"></div>
+        </div>
       </section>
 
       <!-- TAB: PENGATURAN (PEMILIK) -->

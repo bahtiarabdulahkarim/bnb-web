@@ -8,6 +8,16 @@ const todayJkt = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/
 const dayRange = d => { const s = new Date(d + 'T00:00:00+07:00'); return [s.toISOString(), new Date(s.getTime() + 86400000).toISOString()]; };
 const timeJkt = iso => new Date(iso).toLocaleTimeString('id-ID', { timeZone: 'Asia/Jakarta', hour: '2-digit', minute: '2-digit' });
 const CAT = { solid: 'Padat', liquid: 'Cair', supplies: 'Kebersihan' };
+const KAS_CAT = {
+  penjualan: 'Penjualan',
+  belanja_bahan: 'Belanja Bahan',
+  produksi_bahan: 'Produksi Prep',
+  pengeluaran_kasir: 'Pengeluaran Laci',
+  gaji: 'Gaji Karyawan',
+  operasional_owner: 'Operasional Owner',
+  setor_tarik: 'Setor / Tarik Kas',
+  lainnya: 'Lainnya',
+};
 
 let db;
 const state = {
@@ -18,10 +28,13 @@ const state = {
   tolerance: [],
   todayShift: null,
   todaySales: [],
+  todayKasirCash: [],
   prepItems: [],
   cart: {},
   bahanCat: 'all',
   payMethod: 'cash',
+  repWallet: 'all',
+  ownerFinTab: 'payroll',
 };
 
 function toast(msg, isErr = false) {
@@ -390,13 +403,22 @@ function renderShiftUI() {
     const qrisSales = state.todaySales
       .filter(s => s.payment_method === 'qris')
       .reduce((a, s) => a + Number(s.total), 0);
+    const kasirInNonSale = state.todayKasirCash
+      .filter(x => x.type === 'income' && x.category !== 'penjualan')
+      .reduce((a, x) => a + Number(x.amount), 0);
+    const kasirOut = state.todayKasirCash
+      .filter(x => x.type === 'expense')
+      .reduce((a, x) => a + Number(x.amount), 0);
     const opening = Number(state.todayShift.opening_cash || 0);
+    const kasSeharusnya = opening + cashSales + kasirInNonSale - kasirOut;
+
     $('#shift-bar').innerHTML = `
       <div class="shift-stats">
         <span><i class="bi bi-safe2"></i> Modal Awal: <strong class="num">${rp(opening)}</strong></span>
         <span>Tunai Masuk: <strong class="num">${rp(cashSales)}</strong></span>
         <span>QRIS Masuk: <strong class="num">${rp(qrisSales)}</strong></span>
-        <span>Kas di Laci: <strong class="num">${rp(opening + cashSales)}</strong></span>
+        <span>Keluar Laci: <strong class="num text-danger">-${rp(kasirOut)}</strong></span>
+        <span>Kas Laci Seharusnya: <strong class="num text-success">${rp(kasSeharusnya)}</strong></span>
       </div>
       <button type="button" data-owner class="btn btn-outline-secondary btn-sm" id="btn-edit-shift">
         <i class="bi bi-pencil"></i> Ubah Modal
@@ -408,7 +430,7 @@ async function renderKasir() {
   stockWarnings();
   renderMenuGrid();
   renderCart();
-  await loadTodaySales();
+  await Promise.all([loadTodaySales(), loadTodayKasirExpenses()]);
   renderShiftUI();
 }
 
@@ -683,6 +705,53 @@ $('#today-sales').addEventListener('click', e => {
   if (b) guard(() => openReceipt(Number(b.dataset.receipt)));
 });
 
+async function loadTodayKasirExpenses() {
+  const rows = ok(
+    await db
+      .from('cash_entries')
+      .select('id,type,amount,description,category,created_at')
+      .eq('entry_date', todayJkt())
+      .eq('wallet', 'kas_kasir')
+      .order('id', { ascending: false })
+  );
+  state.todayKasirCash = rows;
+  const expenses = rows.filter(x => x.type === 'expense');
+  const totalExp = expenses.reduce((a, x) => a + Number(x.amount), 0);
+  $('#today-kasir-expenses').innerHTML = expenses.length
+    ? `<p class="muted mb-2" style="font-size:0.82rem;">Total keluar laci hari ini: <strong class="text-danger num">${rp(totalExp)}</strong></p>
+       <div class="scroll"><table class="table table-sm align-middle mb-0">
+         <tr><th>Keterangan</th><th class="r">Nominal</th></tr>` +
+         expenses.map(x => `<tr>
+           <td>${esc(x.description)} <span class="muted" style="font-size:0.75rem;">(${esc(KAS_CAT[x.category] || x.category)})</span></td>
+           <td class="r num text-danger fw-semibold">-${rp(x.amount)}</td>
+         </tr>`).join('') +
+       `</table></div>`
+    : '<p class="muted mb-0 text-center" style="font-size:0.82rem;">Belum ada pengeluaran dari laci hari ini.</p>';
+}
+
+$('#form-kasir-expense').addEventListener('submit', e => {
+  e.preventDefault();
+  guard(async () => {
+    const amount = Number($('#kasir-exp-amount').value);
+    const description = $('#kasir-exp-desc').value.trim();
+    if (!amount || amount <= 0 || !description) return;
+    ok(await db.from('cash_entries').insert({
+      type: 'expense',
+      amount,
+      entry_date: todayJkt(),
+      description,
+      wallet: 'kas_kasir',
+      category: 'pengeluaran_kasir',
+      user_id: state.profile.id,
+    }));
+    $('#kasir-exp-amount').value = '';
+    $('#kasir-exp-desc').value = '';
+    toast('Pengeluaran laci kasir tercatat');
+    await loadTodayKasirExpenses();
+    renderShiftUI();
+  });
+});
+
 /* ---------- BAHAN & PEMBELIAN ---------- */
 function statusBadge(i) {
   const s = Number(i.stock), m = Number(i.min_stock);
@@ -873,6 +942,7 @@ $('#form-purchase').addEventListener('submit', e => {
       p_pack_qty: pPackQty,
       p_total_cost: Number($('#pur-cost').value) || 0,
       p_price_mode: $('#pur-price-mode').value || 'avg',
+      p_wallet: $('#pur-wallet').value || 'kas_owner',
     }));
     toast('Pembelian tersimpan, stok & harga diperbarui');
     $('#pur-qty').value = '';
@@ -1224,9 +1294,78 @@ $('#opname-history').addEventListener('click', e => {
 });
 
 /* ---------- LAPORAN (PEMILIK) ---------- */
+function renderRepCashTable(c) {
+  const rows = state.repWallet === 'all' ? c : c.filter(x => (x.wallet || 'kas_kasir') === state.repWallet);
+  $('#rep-cash').innerHTML = rows.length
+    ? '<div class="scroll"><table class="table table-sm table-hover align-middle mb-0"><tr><th>Sumber</th><th>Kategori</th><th>Keterangan</th><th class="r">Jumlah</th></tr>' +
+      rows.map(x => {
+        const w = x.wallet || 'kas_kasir';
+        const isInc = x.type === 'income';
+        const catLbl = KAS_CAT[x.category] || x.category || 'Lainnya';
+        const extra = x.employee_name ? ` <span class="muted">(${esc(x.employee_name)})</span>` : '';
+        return `<tr>
+          <td><span class="wallet-pill ${w === 'kas_owner' ? 'owner' : 'kasir'}">${w === 'kas_owner' ? 'Kas Owner' : 'Laci Kasir'}</span></td>
+          <td><span class="muted" style="font-size:0.78rem;">${esc(catLbl)}</span></td>
+          <td>${esc(x.description)}${extra}</td>
+          <td class="r num fw-semibold ${isInc ? 'text-success' : 'text-danger'}">${isInc ? '+' : '-'}${rp(x.amount)}</td>
+        </tr>`;
+      }).join('') +
+      '</table></div>'
+    : '<div class="card-box muted">Belum ada catatan kas pada filter ini.</div>';
+}
+
+function setOwnerFinTab(tab) {
+  state.ownerFinTab = tab;
+  $$('#owner-fin-tabs button').forEach(b => b.classList.toggle('active', b.dataset.ofin === tab));
+  $('#form-payroll').hidden = tab !== 'payroll';
+  $('#form-expense').hidden = tab !== 'opex';
+  $('#form-transfer').hidden = tab !== 'transfer';
+}
+
+async function loadOwnerFinances(monthPrefix) {
+  const startMonth = monthPrefix + '-01';
+  const [y, m] = monthPrefix.split('-').map(Number);
+  const nextMonth = m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`;
+
+  const [finRes, profRes] = await Promise.all([
+    db.from('cash_entries')
+      .select('id,entry_date,type,amount,description,wallet,category,employee_name')
+      .gte('entry_date', startMonth)
+      .lt('entry_date', nextMonth)
+      .in('category', ['gaji', 'operasional_owner', 'belanja_bahan', 'setor_tarik', 'lainnya'])
+      .order('entry_date', { ascending: false })
+      .order('id', { ascending: false })
+      .limit(50),
+    db.from('profiles').select('name,role').order('name'),
+  ]);
+
+  const profs = ok(profRes);
+  $('#emp-datalist').innerHTML = profs.map(p => `<option value="${esc(p.name)}">`).join('');
+
+  const rows = ok(finRes).filter(x => x.wallet === 'kas_owner' || x.category === 'setor_tarik' || x.category === 'gaji');
+  $('#owner-finance-list').innerHTML = rows.length
+    ? '<div class="scroll"><table class="table table-sm table-hover align-middle mb-0"><tr><th>Tanggal</th><th>Kategori</th><th>Keterangan</th><th class="r">Nominal</th><th class="r">Aksi</th></tr>' +
+      rows.map(x => {
+        const isInc = x.type === 'income';
+        const catLbl = KAS_CAT[x.category] || x.category;
+        return `<tr>
+          <td class="num" style="white-space:nowrap;">${esc(x.entry_date)}</td>
+          <td><span class="status-pill ${x.category === 'gaji' ? 'warn' : (isInc ? 'ok' : 'err')}">${esc(catLbl)}</span></td>
+          <td>${x.employee_name ? `<strong>${esc(x.employee_name)}</strong> · ` : ''}${esc(x.description)}</td>
+          <td class="r num fw-semibold ${isInc ? 'text-success' : 'text-danger'}">${isInc ? '+' : '-'}${rp(x.amount)}</td>
+          <td class="r"><button type="button" class="btn btn-outline-secondary btn-sm" data-del-cash="${x.id}" title="Hapus catatan"><i class="bi bi-trash"></i></button></td>
+        </tr>`;
+      }).join('') +
+      '</table></div>'
+    : '<p class="muted mb-0">Belum ada catatan gaji atau keuangan owner bulan ini.</p>';
+}
+
 async function renderLaporan() {
   if (!$('#rep-date').value) $('#rep-date').value = todayJkt();
   const d = $('#rep-date').value;
+  if (!$('#pay-date').value) $('#pay-date').value = d;
+  if (!$('#exp-date').value) $('#exp-date').value = d;
+  if (!$('#trf-date').value) $('#trf-date').value = d;
   const [s, e] = dayRange(d);
 
   const [cash, items, salesDay, shiftDay] = await Promise.all([
@@ -1238,23 +1377,38 @@ async function renderLaporan() {
   const c = ok(cash);
   const it = ok(items);
   const sd = ok(salesDay);
+  state.lastRepCash = c;
 
-  const inc = c.filter(x => x.type === 'income').reduce((a, x) => a + Number(x.amount), 0);
-  const exp = c.filter(x => x.type === 'expense').reduce((a, x) => a + Number(x.amount), 0);
-  const net = inc - exp;
   const cashSum = sd.filter(x => (x.payment_method || 'cash') === 'cash').reduce((a, x) => a + Number(x.total), 0);
   const qrisSum = sd.filter(x => x.payment_method === 'qris').reduce((a, x) => a + Number(x.total), 0);
-  const opening = shiftDay.data ? Number(shiftDay.data.opening_cash || 0) : null;
+  const opening = shiftDay.data ? Number(shiftDay.data.opening_cash || 0) : 0;
+  const hasShift = !!shiftDay.data;
+
+  // Hitung per dompet
+  const kasirIn = c.filter(x => (x.wallet || 'kas_kasir') === 'kas_kasir' && x.type === 'income').reduce((a, x) => a + Number(x.amount), 0);
+  const kasirOut = c.filter(x => (x.wallet || 'kas_kasir') === 'kas_kasir' && x.type === 'expense').reduce((a, x) => a + Number(x.amount), 0);
+  const kasLaciSeharusnya = opening + kasirIn - kasirOut;
+
+  const ownerIn = c.filter(x => x.wallet === 'kas_owner' && x.type === 'income').reduce((a, x) => a + Number(x.amount), 0);
+  const ownerOut = c.filter(x => x.wallet === 'kas_owner' && x.type === 'expense').reduce((a, x) => a + Number(x.amount), 0);
+  const ownerNet = ownerIn - ownerOut;
+
+  const kasirBaristaOut = c.filter(x => (x.wallet || 'kas_kasir') === 'kas_kasir' && x.type === 'expense' && x.category !== 'setor_tarik').reduce((a, x) => a + Number(x.amount), 0);
+  const ownerRealOut = c.filter(x => x.wallet === 'kas_owner' && x.type === 'expense' && x.category !== 'setor_tarik').reduce((a, x) => a + Number(x.amount), 0);
+  const omzet = cashSum + qrisSum;
+  const labaBersih = omzet - kasirBaristaOut - ownerRealOut;
 
   $('#rep-summary').innerHTML = [
-    ['Pemasukan', rp(inc), 'bi-arrow-down-left-circle', 'text-success'],
-    ['Pengeluaran', rp(exp), 'bi-arrow-up-right-circle', 'text-danger'],
-    ['Selisih Bersih', rp(net), 'bi-wallet2', net >= 0 ? 'text-success' : 'text-danger'],
-    ['Transaksi', `${sd.length} (${rp(cashSum)} Tunai · ${rp(qrisSum)} QRIS)`, 'bi-receipt', ''],
-    ...(opening !== null ? [['Modal Awal Kasir', rp(opening), 'bi-safe2', '']] : []),
-  ].map(([k, v, ic, cls]) => `<div class="kpi-card">
+    ['Kas Laci Seharusnya', rp(kasLaciSeharusnya), 'bi-safe2-fill', 'text-success', hasShift ? `Modal ${rp(opening)} + Masuk ${rp(kasirIn)} − Keluar ${rp(kasirOut)}` : 'Shift belum dibuka'],
+    ['Arus Kas Owner', rp(ownerNet), 'bi-bank', ownerNet >= 0 ? 'text-success' : 'text-danger', `QRIS/Setor ${rp(ownerIn)} − Keluar ${rp(ownerOut)}`],
+    ['Omzet Penjualan', rp(omzet), 'bi-receipt', '', `${sd.length} trx (${rp(cashSum)} Tunai · ${rp(qrisSum)} QRIS)`],
+    ['Pengeluaran Laci (Barista)', rp(kasirBaristaOut), 'bi-cash-stack', 'text-warning', 'Diambil dari uang laci kasir'],
+    ['Pengeluaran Owner', rp(ownerRealOut), 'bi-shield-lock', 'text-danger', 'Belanja owner, gaji & operasional'],
+    ['Selisih Bersih Hari Ini', rp(labaBersih), 'bi-wallet2', labaBersih >= 0 ? 'text-success' : 'text-danger', 'Omzet − total pengeluaran'],
+  ].map(([k, v, ic, cls, sub]) => `<div class="kpi-card">
     <span class="kpi-label"><i class="bi ${ic} ${cls}"></i> ${k}</span>
-    <strong class="kpi-value ${cls}" style="font-size:${k === 'Transaksi' ? '1rem' : '1.3rem'}">${v}</strong>
+    <strong class="kpi-value ${cls}">${v}</strong>
+    <span class="muted" style="font-size:0.75rem;">${sub}</span>
   </div>`).join('');
 
   const by = {};
@@ -1271,15 +1425,8 @@ async function renderLaporan() {
       '</table></div>'
     : '<div class="card-box muted">Tidak ada penjualan pada tanggal ini.</div>';
 
-  $('#rep-cash').innerHTML = c.length
-    ? '<div class="scroll"><table class="table table-sm table-hover align-middle mb-0"><tr><th>Jenis</th><th>Keterangan</th><th class="r">Jumlah</th></tr>' +
-      c.map(x => `<tr>
-        <td>${x.type === 'income' ? '<span class="status-pill ok">Masuk</span>' : '<span class="status-pill err">Keluar</span>'}</td>
-        <td>${esc(x.description)}</td>
-        <td class="r num fw-semibold">${rp(x.amount)}</td>
-      </tr>`).join('') +
-      '</table></div>'
-    : '<div class="card-box muted">Belum ada catatan kas pada tanggal ini.</div>';
+  renderRepCashTable(c);
+  await loadOwnerFinances(d.slice(0, 7));
 }
 
 $('#rep-date').addEventListener('change', () => guard(renderLaporan));
@@ -1288,18 +1435,82 @@ $('#rep-today').addEventListener('click', () => {
   guard(renderLaporan);
 });
 
+$('#rep-wallet-tabs').addEventListener('click', e => {
+  const b = e.target.closest('button[data-wallet]');
+  if (!b) return;
+  state.repWallet = b.dataset.wallet;
+  $$('#rep-wallet-tabs button').forEach(x => x.classList.toggle('active', x === b));
+  renderRepCashTable(state.lastRepCash || []);
+});
+
+$('#owner-fin-tabs').addEventListener('click', e => {
+  const b = e.target.closest('button[data-ofin]');
+  if (b) setOwnerFinTab(b.dataset.ofin);
+});
+
+$('#form-payroll').addEventListener('submit', e => {
+  e.preventDefault();
+  guard(async () => {
+    ok(await db.from('cash_entries').insert({
+      type: 'expense',
+      amount: Number($('#pay-amount').value),
+      entry_date: $('#pay-date').value || todayJkt(),
+      employee_name: $('#pay-emp').value.trim(),
+      description: $('#pay-desc').value.trim(),
+      wallet: 'kas_owner',
+      category: 'gaji',
+      user_id: state.profile.id,
+    }));
+    $('#pay-emp').value = '';
+    $('#pay-amount').value = '';
+    $('#pay-desc').value = '';
+    toast('Catatan gaji tersimpan');
+    await renderLaporan();
+  });
+});
+
 $('#form-expense').addEventListener('submit', e => {
   e.preventDefault();
   guard(async () => {
     ok(await db.from('cash_entries').insert({
       type: 'expense',
       amount: Number($('#exp-amount').value),
-      entry_date: $('#rep-date').value || todayJkt(),
+      entry_date: $('#exp-date').value || todayJkt(),
       description: $('#exp-desc').value.trim(),
+      wallet: 'kas_owner',
+      category: $('#exp-cat').value || 'operasional_owner',
+      user_id: state.profile.id,
     }));
     $('#exp-amount').value = '';
     $('#exp-desc').value = '';
-    toast('Pengeluaran tersimpan');
+    toast('Pengeluaran owner tersimpan');
+    await renderLaporan();
+  });
+});
+
+$('#form-transfer').addEventListener('submit', e => {
+  e.preventDefault();
+  guard(async () => {
+    ok(await db.rpc('transfer_cash', {
+      p_direction: $('#trf-dir').value,
+      p_amount: Number($('#trf-amount').value),
+      p_date: $('#trf-date').value || todayJkt(),
+      p_note: $('#trf-note').value.trim() || null,
+    }));
+    $('#trf-amount').value = '';
+    $('#trf-note').value = '';
+    toast('Perpindahan kas berhasil dicatat');
+    await renderLaporan();
+  });
+});
+
+$('#owner-finance-list').addEventListener('click', e => {
+  const b = e.target.closest('[data-del-cash]');
+  if (!b) return;
+  if (!confirm('Hapus catatan keuangan ini?')) return;
+  guard(async () => {
+    ok(await db.from('cash_entries').delete().eq('id', Number(b.dataset.delCash)));
+    toast('Catatan dihapus');
     await renderLaporan();
   });
 });
