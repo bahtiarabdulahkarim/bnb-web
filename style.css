@@ -135,7 +135,8 @@ label.field {
 }
 
 input:not([type="checkbox"]):not([type="hidden"]),
-select {
+select,
+textarea {
   display: block;
   width: 100%;
   padding: 0.6rem 0.85rem;
@@ -147,7 +148,7 @@ select {
   transition: border-color 0.15s, box-shadow 0.15s;
 }
 
-input:focus, select:focus {
+input:focus, select:focus, textarea:focus {
   outline: none;
   border-color: var(--pri);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--pri) 18%, transparent);
@@ -952,5 +953,156 @@ body[data-role="staff"] [data-owner] {
   .receipt-paper {
     border: 0;
     padding: 6px;
+  }
+}
+
+/* ---------- PHOTO CHECKLIST, CAMERA & SHIFT GALLERY ---------- */
+.photo-check-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+@media (min-width: 768px) {
+  .photo-check-grid {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
+
+.photo-check-card {
+  background: var(--surface-2);
+  border: 1.5px dashed var(--line);
+  border-radius: 12px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.photo-check-card.done {
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--line));
+  background: color-mix(in srgb, var(--ok-soft) 35%, var(--surface));
+}
+
+.photo-thumb {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: 8px;
+  cursor: pointer;
+  border: 1px solid var(--line);
+}
+
+.cam-stage {
+  position: relative;
+  width: 100%;
+  background: #0d1110;
+  border-radius: 14px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 240px;
+  max-height: 58vh;
+}
+.cam-stage video,
+.cam-stage img {
+  width: 100%;
+  max-height: 58vh;
+  object-fit: contain;
+  display: block;
+}
+
+.shift-gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+@media (min-width: 768px) {
+  .shift-gallery-grid {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
+
+.shift-photo-card {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  cursor: pointer;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+.shift-photo-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-md);
+}
+.shift-photo-card img {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  display: block;
+}
+.shift-photo-meta {
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+.shift-photo-meta strong {
+  color: var(--text);
+  font-size: 0.82rem;
+}
+
+/* ---------- RESPONSIVE (HP, TABLET, LAPTOP) ---------- */
+@media (max-width: 640px) {
+  .appbar {
+    padding: 10px 14px;
+  }
+  .brand small {
+    display: none;
+  }
+  nav#tabs {
+    padding: 8px 12px;
+  }
+  nav#tabs button {
+    padding: 0.45rem 0.75rem;
+    font-size: 0.82rem;
+  }
+  main {
+    padding: 16px 12px 72px;
+  }
+  .menu-grid {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+  }
+  .menu-btn {
+    padding: 12px;
+  }
+  .kpi-grid {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+  }
+  .kpi-value {
+    font-size: 1.12rem;
+  }
+  dialog {
+    padding: 16px;
+    width: 96%;
+    max-height: 92vh;
+  }
+  .shift-bar .shift-stats {
+    gap: 6px 12px;
+    font-size: 0.8rem;
+  }
+}
+
+@media (min-width: 641px) and (max-width: 1024px) {
+  main {
+    padding: 20px 16px 76px;
+  }
+  .menu-grid {
+    grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
   }
 }

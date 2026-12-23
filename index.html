@@ -124,7 +124,7 @@
       <button type="button" data-tab="bahan"><i class="bi bi-box-seam"></i> Bahan &amp; Belanja</button>
       <button type="button" data-tab="opname"><i class="bi bi-clipboard2-check"></i> Stock Opname</button>
       <button type="button" data-tab="laporan" data-owner><i class="bi bi-graph-up-arrow"></i> Laporan Keuangan</button>
-      <button type="button" data-tab="atur" data-owner><i class="bi bi-sliders"></i> Pengaturan</button>
+      <button type="button" data-tab="atur"><i class="bi bi-sliders"></i> Pengaturan</button>
     </nav>
 
     <main>
@@ -133,10 +133,11 @@
         <div id="shift-gate" class="card-box mb-3" hidden>
           <div class="row-between mb-2">
             <div>
-              <h3 class="section-title mb-1"><i class="bi bi-safe2 text-success"></i> Buka Kasir — Masukkan Uang Modal Awal</h3>
-              <p class="muted mb-0">Sebelum memulai transaksi penjualan hari ini, masukkan jumlah uang modal awal di laci kasir.</p>
+              <h3 class="section-title mb-1"><i class="bi bi-safe2 text-success"></i> Buka Kasir — Modal Awal &amp; Foto Kondisi</h3>
+              <p class="muted mb-0">Masukkan uang modal awal dan ambil <strong>4 foto kondisi langsung dari kamera</strong> sebelum membuka shift.</p>
             </div>
           </div>
+          <div id="open-shift-photos-grid" class="photo-check-grid mt-3 mb-3"></div>
           <form id="form-shift" class="inline-form mt-2" style="box-shadow:none;padding:0;border:0;">
             <label class="field">Uang Modal Awal (Rp)
               <input type="number" id="shift-opening" min="0" step="any" placeholder="Contoh: 200000" required>
@@ -144,7 +145,7 @@
             <label class="field">Catatan Shift (opsional)
               <input type="text" id="shift-note" placeholder="Contoh: Shift pagi">
             </label>
-            <button type="submit" class="btn btn-primary"><i class="bi bi-unlock-fill"></i> Mulai Transaksi</button>
+            <button type="submit" id="btn-open-shift" class="btn btn-primary"><i class="bi bi-unlock-fill"></i> Mulai Transaksi</button>
           </form>
         </div>
 
@@ -198,6 +199,9 @@
                     </label>
                   </div>
                 </div>
+                <label class="field">Foto Struk / Bukti (opsional)
+                  <input type="file" id="kasir-exp-receipt" accept="image/*" capture="environment">
+                </label>
                 <button class="btn btn-outline-secondary btn-sm w-100" type="submit">
                   <i class="bi bi-dash-circle"></i> Catat Pengeluaran Laci
                 </button>
@@ -258,6 +262,7 @@
           <button class="btn btn-primary" type="submit"><i class="bi bi-save"></i> Simpan Pembelian</button>
         </form>
         <p id="pur-preview" class="muted mt-2 mb-1"></p>
+        <p class="muted mb-2" style="font-size:0.8rem;"><i class="bi bi-info-circle"></i> Pembelian di atas hanya menambah stok &amp; memperbarui HPP (<strong>tidak otomatis masuk ke kas</strong>). Catat total belanja uangnya di tab <strong>Laporan Keuangan</strong> beserta foto struk.</p>
         <div id="pur-price-alert" class="banner mt-2" hidden></div>
 
         <h3 class="section-title"><i class="bi bi-cup-hot"></i> Produksi Bahan Sendiri (Simple Syrup, Sirup Lemon, dll.)</h3>
@@ -345,6 +350,9 @@
 
         <div id="rep-summary" class="kpi-grid"></div>
 
+        <h3 class="section-title mt-4"><i class="bi bi-camera-video text-success"></i> Pantauan Shift &amp; Foto Kondisi Kafe</h3>
+        <div id="owner-shift-monitor" class="card-box mb-3"></div>
+
         <div class="row g-3">
           <div class="col-lg-5">
             <h4 class="section-title mt-0">Menu Terjual</h4>
@@ -395,7 +403,7 @@
             <label class="field">Kategori
               <select id="exp-cat">
                 <option value="operasional_owner">Operasional (Listrik, Sewa, WiFi)</option>
-                <option value="belanja_bahan">Belanja Bahan (Non-Stok)</option>
+                <option value="belanja_bahan">Belanja Bahan (Stok / Harian)</option>
                 <option value="lainnya">Pengeluaran Owner Lainnya</option>
               </select>
             </label>
@@ -403,7 +411,10 @@
               <input type="number" id="exp-amount" min="1" step="any" placeholder="Contoh: 250000" required>
             </label>
             <label class="field" style="flex:1.5 1 200px;">Keterangan
-              <input type="text" id="exp-desc" placeholder="Contoh: Bayar listrik bulan ini" required>
+              <input type="text" id="exp-desc" placeholder="Contoh: Belanja susu &amp; kopi hari ini" required>
+            </label>
+            <label class="field">Foto Struk (opsional)
+              <input type="file" id="exp-receipt" accept="image/*">
             </label>
             <button class="btn btn-primary" type="submit"><i class="bi bi-plus-circle"></i> Simpan Pengeluaran</button>
           </form>
@@ -432,9 +443,71 @@
         </div>
       </section>
 
-      <!-- TAB: PENGATURAN (PEMILIK) -->
+      <!-- TAB: PENGATURAN (PROFIL & PEMILIK) -->
       <section id="tab-atur" class="tab" hidden>
-        <h3 class="section-title"><i class="bi bi-cup"></i> Menu dan Harga</h3>
+        <h3 class="section-title"><i class="bi bi-person-circle text-success"></i> Profil Akun Saya</h3>
+        <div class="card-box mb-3">
+          <form id="form-my-profile" class="inline-form" style="box-shadow:none;padding:0;border:0;">
+            <label class="field">Nama Lengkap
+              <input type="text" id="prof-name" required minlength="2" placeholder="Nama Anda">
+            </label>
+            <label class="field">Email
+              <input type="email" id="prof-email" disabled>
+            </label>
+            <label class="field">Peran
+              <input type="text" id="prof-role" disabled>
+            </label>
+            <button class="btn btn-primary" type="submit"><i class="bi bi-check2"></i> Simpan Profil</button>
+          </form>
+        </div>
+
+        <div data-owner>
+          <h3 class="section-title"><i class="bi bi-receipt text-success"></i> Pengaturan Kafe &amp; Struk Penjualan</h3>
+          <div class="card-box mb-3">
+            <div class="row g-3 align-items-start">
+              <div class="col-lg-7">
+                <form id="form-receipt-settings" class="d-grid gap-2">
+                  <div class="row g-2">
+                    <div class="col-sm-6">
+                      <label class="field">Nama Kafe di Struk
+                        <input type="text" id="set-cafe-name" placeholder="BREW AND BLOOM" required>
+                      </label>
+                    </div>
+                    <div class="col-sm-6">
+                      <label class="field">No. HP / Instagram (opsional)
+                        <input type="text" id="set-cafe-phone" placeholder="IG: @brewandbloom">
+                      </label>
+                    </div>
+                  </div>
+                  <label class="field">Subjudul / Alamat Kafe
+                    <input type="text" id="set-cafe-sub" placeholder="Kafe Usaha Keluarga · Wonogiri">
+                  </label>
+                  <label class="field">Catatan Footer Struk
+                    <textarea id="set-rc-footer" rows="2" placeholder="Terima kasih sudah berkunjung!"></textarea>
+                  </label>
+                  <div class="d-flex flex-wrap gap-3 mt-1">
+                    <label class="d-flex align-items-center gap-2" style="cursor:pointer;font-size:0.86rem;">
+                      <input type="checkbox" id="set-rc-cashier" checked>
+                      <span>Tampilkan nama kasir</span>
+                    </label>
+                    <label class="d-flex align-items-center gap-2" style="cursor:pointer;font-size:0.86rem;">
+                      <input type="checkbox" id="set-rc-method" checked>
+                      <span>Tampilkan metode bayar</span>
+                    </label>
+                  </div>
+                  <button class="btn btn-primary mt-1" type="submit" style="justify-self:start;">
+                    <i class="bi bi-save"></i> Simpan Pengaturan Struk
+                  </button>
+                </form>
+              </div>
+              <div class="col-lg-5">
+                <div class="muted mb-1" style="font-size:0.8rem;font-weight:600;">Pratinjau Struk:</div>
+                <div id="receipt-settings-preview" class="receipt-paper" style="font-size:0.78rem;"></div>
+              </div>
+            </div>
+          </div>
+
+          <h3 class="section-title"><i class="bi bi-cup"></i> Menu dan Harga</h3>
         <div class="scroll"><table id="tbl-menu" class="table table-hover align-middle mb-0"></table></div>
         <form id="form-menu" class="inline-form mt-2">
           <label class="field">Nama Menu Baru <input type="text" id="menu-name" placeholder="Contoh: Caramel Latte" required></label>
@@ -483,6 +556,7 @@
             <span><strong>Buka pendaftaran karyawan</strong> (akun pertama otomatis Pemilik, akun berikutnya otomatis Karyawan)</span>
           </label>
           <div id="users-list" class="mt-2"></div>
+        </div>
         </div>
       </section>
     </main>
@@ -605,6 +679,93 @@
         Transaksi Baru
       </button>
     </div>
+  </dialog>
+
+  <!-- DIALOG: KAMERA LANGSUNG (FOTO KONDISI SHIFT + WATERMARK) -->
+  <dialog id="dlg-camera" style="max-width:520px;">
+    <form id="form-camera" onsubmit="return false;">
+      <div class="row-between">
+        <div>
+          <h3 id="cam-title" class="mb-0" style="font-size:1.1rem;"><i class="bi bi-camera-fill text-success"></i> Ambil Foto Kondisi</h3>
+          <small id="cam-gps-status" class="muted">Mengambil lokasi GPS…</small>
+        </div>
+        <button type="button" id="cam-close-x" class="btn btn-outline-secondary btn-icon"><i class="bi bi-x-lg"></i></button>
+      </div>
+
+      <div class="cam-stage">
+        <video id="cam-video" autoplay playsinline muted></video>
+        <img id="cam-preview" alt="Pratinjau foto" hidden>
+        <canvas id="cam-canvas" hidden></canvas>
+      </div>
+
+      <div class="row-between gap-2">
+        <button type="button" id="cam-switch" class="btn btn-outline-secondary btn-sm">
+          <i class="bi bi-arrow-repeat"></i> Ganti Kamera
+        </button>
+        <div class="d-flex gap-2 ms-auto">
+          <button type="button" id="cam-retake" class="btn btn-outline-secondary" hidden>
+            <i class="bi bi-arrow-counterclockwise"></i> Ulangi
+          </button>
+          <button type="button" id="cam-snap" class="btn btn-primary">
+            <i class="bi bi-camera"></i> Jepret Foto
+          </button>
+          <button type="button" id="cam-use" class="btn btn-primary" hidden>
+            <i class="bi bi-check2-circle"></i> Gunakan Foto Ini
+          </button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- DIALOG: TUTUP SHIFT KASIR (4 FOTO KONDISI + UANG FISIK) -->
+  <dialog id="dlg-close-shift" style="max-width:600px;">
+    <form id="form-close-shift">
+      <div class="row-between">
+        <h3 class="mb-0" style="font-size:1.15rem;"><i class="bi bi-lock-fill text-danger"></i> Tutup Shift Kasir</h3>
+        <button type="button" id="close-shift-x" class="btn btn-outline-secondary btn-icon"><i class="bi bi-x-lg"></i></button>
+      </div>
+
+      <div class="p-2 rounded" style="background:var(--surface-2);border:1px solid var(--line);font-size:0.86rem;">
+        <div class="row-between">
+          <span class="muted">Kas Laci Seharusnya (Sistem)</span>
+          <strong id="close-expected" class="num text-success" style="font-size:1.05rem;">Rp0</strong>
+        </div>
+      </div>
+
+      <div>
+        <div class="mb-2" style="font-size:0.84rem;font-weight:600;">Foto Kondisi Akhir (4 Area Wajib — Kamera Langsung)</div>
+        <div id="close-shift-photos-grid" class="photo-check-grid"></div>
+      </div>
+
+      <div class="row g-2">
+        <div class="col-sm-6">
+          <label class="field">Uang Fisik di Laci (Rp)
+            <input type="number" id="close-cash-input" min="0" step="any" placeholder="Hitung uang di laci" required>
+          </label>
+        </div>
+        <div class="col-sm-6">
+          <label class="field">Catatan Tutup Shift (opsional)
+            <input type="text" id="close-note" placeholder="Contoh: Aman, tidak ada selisih">
+          </label>
+        </div>
+      </div>
+
+      <div class="row-between mt-1">
+        <button type="button" id="close-shift-cancel" class="btn btn-outline-secondary">Batal</button>
+        <button type="submit" id="btn-submit-close-shift" class="btn btn-primary">
+          <i class="bi bi-check2-square"></i> Simpan &amp; Tutup Shift
+        </button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- DIALOG: LIHAT FOTO (STRUK / KONDISI SHIFT) -->
+  <dialog id="dlg-img-preview" style="max-width:680px;">
+    <div class="row-between mb-2">
+      <strong id="img-preview-title" style="font-size:0.95rem;">Foto Bukti</strong>
+      <button type="button" id="img-preview-x" class="btn btn-outline-secondary btn-icon"><i class="bi bi-x-lg"></i></button>
+    </div>
+    <img id="img-preview-el" src="" alt="Preview" style="width:100%;max-height:72vh;object-fit:contain;border-radius:12px;background:#000;">
   </dialog>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.js"></script>

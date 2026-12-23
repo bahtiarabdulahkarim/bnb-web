@@ -19,9 +19,17 @@ const KAS_CAT = {
   lainnya: 'Lainnya',
 };
 
+const SHIFT_AREAS = [
+  ['bar', 'Kondisi Bar', 'bi-cup-hot'],
+  ['lantai_2', 'Lantai 2', 'bi-building'],
+  ['ruang_tengah', 'Ruang Tengah', 'bi-shop'],
+  ['kamar_mandi', 'Kamar Mandi', 'bi-droplet'],
+];
+
 let db;
 const state = {
   profile: null,
+  userEmail: '',
   ingredients: [],
   menus: [],
   recipes: [],
@@ -35,6 +43,16 @@ const state = {
   payMethod: 'cash',
   repWallet: 'all',
   ownerFinTab: 'payroll',
+  openPhotos: {},
+  closePhotos: {},
+  appSettings: {
+    cafe_name: 'BREW AND BLOOM',
+    cafe_subtitle: 'Kafe Usaha Keluarga · Wonogiri',
+    cafe_phone: '',
+    receipt_footer: 'Terima kasih sudah berkunjung!\nSimpan struk ini sebagai bukti pembayaran.',
+    receipt_show_cashier: true,
+    receipt_show_method: true,
+  },
 };
 
 function toast(msg, isErr = false) {
@@ -313,6 +331,7 @@ async function enterApp(user) {
     throw new Error('Profil akun tidak ditemukan di tabel profiles. Jalankan supabase_fix.sql di Supabase SQL Editor untuk memperbaikinya otomatis.');
   }
   state.profile = p;
+  state.userEmail = user.email || '';
   document.body.dataset.role = p.role;
   const roleLabel = p.role === 'owner' ? 'Pemilik' : 'Karyawan';
   $('#who-name').textContent = p.name;
@@ -324,22 +343,29 @@ async function enterApp(user) {
 }
 
 async function loadMaster() {
-  const [i, m, r, t, sh] = await Promise.all([
+  const [i, m, r, t, sh, st] = await Promise.all([
     db.from('ingredients').select('*').order('name'),
     db.from('menus').select('*').order('name'),
     db.from('recipe_items').select('*'),
     db.from('tolerance_settings').select('*'),
     db.from('cash_shifts').select('*').eq('shift_date', todayJkt()).maybeSingle(),
+    db.from('app_settings').select('*').eq('id', 1).maybeSingle(),
   ]);
   state.ingredients = ok(i);
   state.menus = ok(m);
   state.recipes = ok(r);
   state.tolerance = ok(t);
   if (sh.error) {
-    console.warn('cash_shifts error (jalankan supabase_upgrade_pos.sql):', sh.error.message);
+    console.warn('cash_shifts error:', sh.error.message);
     state.todayShift = null;
   } else {
     state.todayShift = sh.data || null;
+  }
+  if (st.data) {
+    state.appSettings = {
+      ...state.appSettings,
+      ...st.data,
+    };
   }
 }
 
@@ -392,38 +418,77 @@ function renderMenuGrid() {
     : '<p class="muted">Menu tidak ditemukan atau belum ada menu aktif.</p>';
 }
 
+function calcKasLaciSeharusnya() {
+  const cashSales = state.todaySales
+    .filter(s => (s.payment_method || 'cash') === 'cash')
+    .reduce((a, s) => a + Number(s.total), 0);
+  const qrisSales = state.todaySales
+    .filter(s => s.payment_method === 'qris')
+    .reduce((a, s) => a + Number(s.total), 0);
+  const kasirInNonSale = state.todayKasirCash
+    .filter(x => x.type === 'income' && x.category !== 'penjualan')
+    .reduce((a, x) => a + Number(x.amount), 0);
+  const kasirOut = state.todayKasirCash
+    .filter(x => x.type === 'expense')
+    .reduce((a, x) => a + Number(x.amount), 0);
+  const opening = Number(state.todayShift?.opening_cash || 0);
+  return {
+    opening,
+    cashSales,
+    qrisSales,
+    kasirInNonSale,
+    kasirOut,
+    kasSeharusnya: opening + cashSales + kasirInNonSale - kasirOut,
+  };
+}
+
+function renderShiftPhotoGrid(phase) {
+  const target = phase === 'open' ? $('#open-shift-photos-grid') : $('#close-shift-photos-grid');
+  const map = phase === 'open' ? state.openPhotos : state.closePhotos;
+  if (!target) return;
+  target.innerHTML = SHIFT_AREAS.map(([key, label, icon]) => {
+    const p = map[key];
+    return `<div class="photo-check-card ${p ? 'done' : ''}">
+      <div class="d-flex align-items-center justify-content-between gap-2 mb-2">
+        <span class="fw-semibold" style="font-size:0.84rem;"><i class="bi ${icon}"></i> ${label}</span>
+        ${p ? '<span class="status-pill ok">Sudah Difoto</span>' : '<span class="status-pill warn">Wajib</span>'}
+      </div>
+      ${p ? `<img src="${p.previewUrl}" class="photo-thumb mb-2" alt="${esc(label)}" data-view-img="${p.previewUrl}" data-img-title="${esc(label)}">` : ''}
+      <button type="button" class="btn btn-outline-secondary btn-sm w-100" data-cam-phase="${phase}" data-cam-area="${key}">
+        <i class="bi bi-camera-fill"></i> ${p ? 'Foto Ulang' : 'Ambil Foto Kamera'}
+      </button>
+    </div>`;
+  }).join('');
+}
+
 function renderShiftUI() {
   const hasShift = !!state.todayShift;
   $('#shift-gate').hidden = hasShift;
   $('#shift-bar').hidden = !hasShift;
-  if (hasShift) {
-    const cashSales = state.todaySales
-      .filter(s => (s.payment_method || 'cash') === 'cash')
-      .reduce((a, s) => a + Number(s.total), 0);
-    const qrisSales = state.todaySales
-      .filter(s => s.payment_method === 'qris')
-      .reduce((a, s) => a + Number(s.total), 0);
-    const kasirInNonSale = state.todayKasirCash
-      .filter(x => x.type === 'income' && x.category !== 'penjualan')
-      .reduce((a, x) => a + Number(x.amount), 0);
-    const kasirOut = state.todayKasirCash
-      .filter(x => x.type === 'expense')
-      .reduce((a, x) => a + Number(x.amount), 0);
-    const opening = Number(state.todayShift.opening_cash || 0);
-    const kasSeharusnya = opening + cashSales + kasirInNonSale - kasirOut;
+  if (!hasShift) {
+    renderShiftPhotoGrid('open');
+    return;
+  }
+  const { opening, cashSales, qrisSales, kasirOut, kasSeharusnya } = calcKasLaciSeharusnya();
+  const isClosed = !!state.todayShift.closed_at;
 
-    $('#shift-bar').innerHTML = `
-      <div class="shift-stats">
-        <span><i class="bi bi-safe2"></i> Modal Awal: <strong class="num">${rp(opening)}</strong></span>
-        <span>Tunai Masuk: <strong class="num">${rp(cashSales)}</strong></span>
-        <span>QRIS Masuk: <strong class="num">${rp(qrisSales)}</strong></span>
-        <span>Keluar Laci: <strong class="num text-danger">-${rp(kasirOut)}</strong></span>
-        <span>Kas Laci Seharusnya: <strong class="num text-success">${rp(kasSeharusnya)}</strong></span>
-      </div>
+  $('#shift-bar').innerHTML = `
+    <div class="shift-stats">
+      <span><i class="bi bi-safe2"></i> Modal Awal: <strong class="num">${rp(opening)}</strong></span>
+      <span>Tunai Masuk: <strong class="num">${rp(cashSales)}</strong></span>
+      <span>QRIS Masuk: <strong class="num">${rp(qrisSales)}</strong></span>
+      <span>Keluar Laci: <strong class="num text-danger">-${rp(kasirOut)}</strong></span>
+      <span>Kas Laci Seharusnya: <strong class="num text-success">${rp(kasSeharusnya)}</strong></span>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
       <button type="button" data-owner class="btn btn-outline-secondary btn-sm" id="btn-edit-shift">
         <i class="bi bi-pencil"></i> Ubah Modal
-      </button>`;
-  }
+      </button>
+      ${isClosed
+        ? `<span class="status-pill ok"><i class="bi bi-lock-fill"></i> Shift Ditutup (${rp(state.todayShift.closing_cash)})</span>`
+        : `<button type="button" class="btn btn-danger btn-sm" id="btn-close-shift"><i class="bi bi-lock-fill"></i> Tutup Shift</button>`
+      }
+    </div>`;
 }
 
 async function renderKasir() {
@@ -434,25 +499,268 @@ async function renderKasir() {
   renderShiftUI();
 }
 
+async function uploadPhotoToStorage(blobOrFile, folder) {
+  const ext = (blobOrFile.name && blobOrFile.name.split('.').pop()) || 'jpg';
+  const filePath = `${folder}/${todayJkt()}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+  const up = await db.storage.from('bnb-photos').upload(filePath, blobOrFile, {
+    contentType: blobOrFile.type || 'image/jpeg',
+    upsert: false,
+  });
+  if (up.error) throw up.error;
+  return db.storage.from('bnb-photos').getPublicUrl(filePath).data.publicUrl;
+}
+
+/* ---------- LIVE CAMERA & WATERMARK ---------- */
+const dlgCam = $('#dlg-camera');
+const dlgCloseShift = $('#dlg-close-shift');
+const dlgImgPreview = $('#dlg-img-preview');
+let camStream = null;
+let camFacing = 'environment';
+let camCtx = { phase: 'open', area: 'bar', lat: null, lng: null, locationText: 'Mencari GPS…', pendingBlob: null, pendingUrl: null, takenAt: null };
+
+function stopCamStream() {
+  if (camStream) {
+    camStream.getTracks().forEach(t => t.stop());
+    camStream = null;
+  }
+}
+
+async function startCameraStream() {
+  stopCamStream();
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    throw new Error('Browser tidak mendukung kamera langsung. Gunakan Chrome/Safari HTTPS.');
+  }
+  camStream = await navigator.mediaDevices.getUserMedia({
+    video: { facingMode: { ideal: camFacing }, width: { ideal: 1280 }, height: { ideal: 720 } },
+    audio: false,
+  });
+  $('#cam-video').srcObject = camStream;
+}
+
+function fetchGpsForCamera() {
+  camCtx.lat = null;
+  camCtx.lng = null;
+  camCtx.locationText = 'GPS tidak tersedia';
+  $('#cam-gps-status').textContent = 'Mengambil lokasi GPS…';
+  if (!navigator.geolocation) {
+    $('#cam-gps-status').textContent = 'Perangkat tidak mendukung GPS';
+    return;
+  }
+  navigator.geolocation.getCurrentPosition(
+    pos => {
+      camCtx.lat = Number(pos.coords.latitude.toFixed(6));
+      camCtx.lng = Number(pos.coords.longitude.toFixed(6));
+      camCtx.locationText = `${camCtx.lat}, ${camCtx.lng}`;
+      $('#cam-gps-status').textContent = `Lokasi terkunci: ${camCtx.locationText}`;
+    },
+    () => {
+      camCtx.locationText = 'Izin lokasi ditolak/tidak aktif';
+      $('#cam-gps-status').textContent = camCtx.locationText;
+    },
+    { enableHighAccuracy: true, timeout: 7000, maximumAge: 30000 }
+  );
+}
+
+async function openCameraModal(phase, area) {
+  const areaMeta = SHIFT_AREAS.find(a => a[0] === area);
+  camCtx.phase = phase;
+  camCtx.area = area;
+  camCtx.pendingBlob = null;
+  camCtx.pendingUrl = null;
+  $('#cam-title').innerHTML = `<i class="bi bi-camera-fill text-success"></i> ${phase === 'open' ? 'Buka Shift' : 'Tutup Shift'} — ${esc(areaMeta?.[1] || area)}`;
+  $('#cam-video').hidden = false;
+  $('#cam-preview').hidden = true;
+  $('#cam-snap').hidden = false;
+  $('#cam-retake').hidden = true;
+  $('#cam-use').hidden = true;
+  dlgCam.showModal();
+  fetchGpsForCamera();
+  try {
+    await startCameraStream();
+  } catch (err) {
+    toast(err.message || 'Gagal membuka kamera. Pastikan izin kamera aktif.', true);
+    dlgCam.close();
+  }
+}
+
+document.addEventListener('click', e => {
+  const camBtn = e.target.closest('[data-cam-area]');
+  if (camBtn) {
+    openCameraModal(camBtn.dataset.camPhase, camBtn.dataset.camArea);
+    return;
+  }
+  const imgBtn = e.target.closest('[data-view-img]');
+  if (imgBtn) {
+    $('#img-preview-title').textContent = imgBtn.dataset.imgTitle || 'Foto Bukti';
+    $('#img-preview-el').src = imgBtn.dataset.viewImg;
+    dlgImgPreview.showModal();
+  }
+});
+
+$('#img-preview-x').addEventListener('click', () => dlgImgPreview.close());
+
+$('#cam-switch').addEventListener('click', async () => {
+  camFacing = camFacing === 'environment' ? 'user' : 'environment';
+  try {
+    await startCameraStream();
+  } catch (_) {
+    toast('Kamera lain tidak tersedia', true);
+  }
+});
+
+$('#cam-snap').addEventListener('click', () => {
+  const video = $('#cam-video');
+  const canvas = $('#cam-canvas');
+  if (!video.videoWidth) return toast('Kamera belum siap', true);
+
+  const maxW = 1280;
+  const scale = video.videoWidth > maxW ? maxW / video.videoWidth : 1;
+  const w = Math.round(video.videoWidth * scale);
+  const h = Math.round(video.videoHeight * scale);
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(video, 0, 0, w, h);
+
+  // Watermark tag: Area, Kasir, Jam, Lokasi
+  const now = new Date();
+  const dtStr = now.toLocaleString('id-ID', {
+    timeZone: 'Asia/Jakarta',
+    day: '2-digit', month: '2-digit', year: 'numeric',
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+  }) + ' WIB';
+  const areaLbl = SHIFT_AREAS.find(a => a[0] === camCtx.area)?.[1] || camCtx.area;
+  const phaseLbl = camCtx.phase === 'open' ? 'BUKA SHIFT' : 'TUTUP SHIFT';
+  const cafeLbl = state.appSettings?.cafe_name || 'BREW AND BLOOM';
+
+  const barH = Math.max(76, Math.round(h * 0.14));
+  ctx.fillStyle = 'rgba(15, 23, 20, 0.72)';
+  ctx.fillRect(0, h - barH, w, barH);
+
+  const fontSize = Math.max(14, Math.round(w * 0.02));
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `bold ${fontSize}px sans-serif`;
+  ctx.fillText(`${cafeLbl} · ${phaseLbl} · ${areaLbl}`, 16, h - barH + fontSize + 8);
+
+  ctx.font = `${Math.round(fontSize * 0.88)}px sans-serif`;
+  ctx.fillStyle = '#d1fae5';
+  ctx.fillText(`Kasir: ${state.profile?.name || '-'}   |   ${dtStr}`, 16, h - barH + fontSize * 2 + 14);
+  ctx.fillStyle = '#fef3c7';
+  ctx.fillText(`Lokasi: ${camCtx.locationText}`, 16, h - barH + fontSize * 3 + 20);
+
+  canvas.toBlob(blob => {
+    if (!blob) return;
+    camCtx.pendingBlob = blob;
+    camCtx.pendingUrl = URL.createObjectURL(blob);
+    camCtx.takenAt = now.toISOString();
+    $('#cam-preview').src = camCtx.pendingUrl;
+    $('#cam-video').hidden = true;
+    $('#cam-preview').hidden = false;
+    $('#cam-snap').hidden = true;
+    $('#cam-retake').hidden = false;
+    $('#cam-use').hidden = false;
+  }, 'image/jpeg', 0.85);
+});
+
+$('#cam-retake').addEventListener('click', () => {
+  $('#cam-video').hidden = false;
+  $('#cam-preview').hidden = true;
+  $('#cam-snap').hidden = false;
+  $('#cam-retake').hidden = true;
+  $('#cam-use').hidden = true;
+});
+
+$('#cam-use').addEventListener('click', () => {
+  if (!camCtx.pendingBlob) return;
+  const map = camCtx.phase === 'open' ? state.openPhotos : state.closePhotos;
+  map[camCtx.area] = {
+    blob: camCtx.pendingBlob,
+    previewUrl: camCtx.pendingUrl,
+    takenAt: camCtx.takenAt,
+    locationText: camCtx.locationText,
+    lat: camCtx.lat,
+    lng: camCtx.lng,
+  };
+  stopCamStream();
+  dlgCam.close();
+  renderShiftPhotoGrid(camCtx.phase);
+});
+
+$('#cam-close-x').addEventListener('click', () => {
+  stopCamStream();
+  dlgCam.close();
+});
+dlgCam.addEventListener('close', stopCamStream);
+
 $('#form-shift').addEventListener('submit', e => {
   e.preventDefault();
   guard(async () => {
-    const opening = Number($('#shift-opening').value) || 0;
-    const note = $('#shift-note').value.trim() || null;
-    const r = await db.from('cash_shifts').upsert(
-      { user_id: state.profile.id, shift_date: todayJkt(), opening_cash: opening, note },
-      { onConflict: 'shift_date' }
-    );
-    if (r.error) throw r.error;
-    toast('Kasir dibuka! Selamat berjualan');
-    $('#shift-opening').value = '';
-    $('#shift-note').value = '';
-    await loadMaster();
-    await renderKasir();
+    const missing = SHIFT_AREAS.filter(([k]) => !state.openPhotos[k]);
+    if (missing.length) {
+      return toast(`Ambil foto kamera dulu untuk: ${missing.map(m => m[1]).join(', ')}`, true);
+    }
+    const btn = $('#btn-open-shift');
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Mengunggah Foto…';
+    try {
+      const opening = Number($('#shift-opening').value) || 0;
+      const note = $('#shift-note').value.trim() || null;
+      const r = await db.from('cash_shifts').upsert(
+        {
+          user_id: state.profile.id,
+          opened_by_name: state.profile.name,
+          shift_date: todayJkt(),
+          opening_cash: opening,
+          note,
+        },
+        { onConflict: 'shift_date' }
+      ).select().single();
+      if (r.error) throw r.error;
+      const shiftId = r.data.id;
+
+      const photoRows = await Promise.all(
+        SHIFT_AREAS.map(async ([area]) => {
+          const p = state.openPhotos[area];
+          const url = await uploadPhotoToStorage(p.blob, `shifts/${shiftId}/open`);
+          return {
+            shift_id: shiftId,
+            phase: 'open',
+            area,
+            photo_url: url,
+            taken_at: p.takenAt,
+            taken_by: state.profile.id,
+            cashier_name: state.profile.name,
+            location_text: p.locationText,
+            lat: p.lat,
+            lng: p.lng,
+          };
+        })
+      );
+      ok(await db.from('shift_photos').insert(photoRows));
+
+      state.openPhotos = {};
+      toast('Kasir dibuka & 4 foto kondisi tersimpan!');
+      $('#shift-opening').value = '';
+      $('#shift-note').value = '';
+      await loadMaster();
+      await renderKasir();
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = '<i class="bi bi-unlock-fill"></i> Mulai Transaksi';
+    }
   });
 });
 
 $('#shift-bar').addEventListener('click', e => {
+  if (e.target.closest('#btn-close-shift')) {
+    const { kasSeharusnya } = calcKasLaciSeharusnya();
+    $('#close-expected').textContent = rp(kasSeharusnya);
+    $('#close-cash-input').value = '';
+    $('#close-note').value = '';
+    renderShiftPhotoGrid('close');
+    dlgCloseShift.showModal();
+    return;
+  }
   if (!e.target.closest('#btn-edit-shift')) return;
   const cur = Number(state.todayShift?.opening_cash || 0);
   const val = prompt('Ubah jumlah uang modal awal hari ini (Rp):', cur);
@@ -464,6 +772,66 @@ $('#shift-bar').addEventListener('click', e => {
     toast('Modal awal diperbarui');
     await loadMaster();
     renderShiftUI();
+  });
+});
+
+$('#close-shift-x').addEventListener('click', () => dlgCloseShift.close());
+$('#close-shift-cancel').addEventListener('click', () => dlgCloseShift.close());
+
+$('#form-close-shift').addEventListener('submit', e => {
+  e.preventDefault();
+  guard(async () => {
+    const missing = SHIFT_AREAS.filter(([k]) => !state.closePhotos[k]);
+    if (missing.length) {
+      return toast(`Ambil 4 foto kondisi akhir dulu: ${missing.map(m => m[1]).join(', ')}`, true);
+    }
+    const btn = $('#btn-submit-close-shift');
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Menyimpan…';
+    try {
+      const shiftId = state.todayShift.id;
+      const { kasSeharusnya } = calcKasLaciSeharusnya();
+      const closingCash = Number($('#close-cash-input').value) || 0;
+      const closingNote = $('#close-note').value.trim() || null;
+
+      const photoRows = await Promise.all(
+        SHIFT_AREAS.map(async ([area]) => {
+          const p = state.closePhotos[area];
+          const url = await uploadPhotoToStorage(p.blob, `shifts/${shiftId}/close`);
+          return {
+            shift_id: shiftId,
+            phase: 'close',
+            area,
+            photo_url: url,
+            taken_at: p.takenAt,
+            taken_by: state.profile.id,
+            cashier_name: state.profile.name,
+            location_text: p.locationText,
+            lat: p.lat,
+            lng: p.lng,
+          };
+        })
+      );
+      ok(await db.from('shift_photos').insert(photoRows));
+
+      ok(await db.from('cash_shifts').update({
+        closed_at: new Date().toISOString(),
+        closed_by: state.profile.id,
+        closed_by_name: state.profile.name,
+        closing_cash: closingCash,
+        expected_cash: kasSeharusnya,
+        closing_note: closingNote,
+      }).eq('id', shiftId));
+
+      state.closePhotos = {};
+      dlgCloseShift.close();
+      toast('Shift berhasil ditutup & foto kondisi tersimpan');
+      await loadMaster();
+      await renderKasir();
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = '<i class="bi bi-check2-square"></i> Simpan &amp; Tutup Shift';
+    }
   });
 });
 
@@ -626,15 +994,22 @@ async function openReceipt(saleId) {
   const paid = Number(sale.paid_amount || sale.total);
   const change = Number(sale.change_amount || 0);
 
+  const cfg = state.appSettings || {};
+  const cafeName = cfg.cafe_name || 'BREW AND BLOOM';
+  const cafeSub = cfg.cafe_subtitle || '';
+  const cafePhone = cfg.cafe_phone || '';
+  const footerHtml = esc(cfg.receipt_footer || 'Terima kasih sudah berkunjung!').replace(/\n/g, '<br>');
+
   $('#receipt-paper').innerHTML = `
     <div class="rc-head">
-      <h4>BREW AND BLOOM</h4>
-      <div>Kafe Usaha Keluarga · Wonogiri</div>
+      <h4>${esc(cafeName)}</h4>
+      ${cafeSub ? `<div>${esc(cafeSub)}</div>` : ''}
+      ${cafePhone ? `<div>${esc(cafePhone)}</div>` : ''}
     </div>
     <div class="rc-meta">
       <div class="rc-row"><span>No. Struk</span><span>#${sale.id}</span></div>
       <div class="rc-row"><span>Tanggal</span><span>${dateStr} ${timeStr}</span></div>
-      <div class="rc-row"><span>Kasir</span><span>${esc(state.profile?.name || '-')}</span></div>
+      ${cfg.receipt_show_cashier !== false ? `<div class="rc-row"><span>Kasir</span><span>${esc(state.profile?.name || '-')}</span></div>` : ''}
     </div>
     <div class="rc-items">
       ${(sale.sale_items || []).map(it => `
@@ -649,18 +1024,17 @@ async function openReceipt(saleId) {
       <span>TOTAL</span>
       <span>${rp(sale.total)}</span>
     </div>
-    <div class="rc-row mt-1">
-      <span>Metode Bayar</span>
-      <span>${methodLabel}</span>
-    </div>
+    ${cfg.receipt_show_method !== false ? `
+      <div class="rc-row mt-1">
+        <span>Metode Bayar</span>
+        <span>${methodLabel}</span>
+      </div>
+    ` : ''}
     ${sale.payment_method === 'qris' ? '' : `
       <div class="rc-row"><span>Tunai</span><span>${rp(paid)}</span></div>
       <div class="rc-row"><span>Kembalian</span><span>${rp(change)}</span></div>
     `}
-    <div class="rc-foot">
-      Terima kasih sudah berkunjung!<br>
-      Simpan struk ini sebagai bukti pembayaran.
-    </div>
+    <div class="rc-foot">${footerHtml}</div>
   `;
   dlgReceipt.showModal();
 }
@@ -709,7 +1083,7 @@ async function loadTodayKasirExpenses() {
   const rows = ok(
     await db
       .from('cash_entries')
-      .select('id,type,amount,description,category,created_at')
+      .select('id,type,amount,description,category,receipt_url,created_at')
       .eq('entry_date', todayJkt())
       .eq('wallet', 'kas_kasir')
       .order('id', { ascending: false })
@@ -720,10 +1094,11 @@ async function loadTodayKasirExpenses() {
   $('#today-kasir-expenses').innerHTML = expenses.length
     ? `<p class="muted mb-2" style="font-size:0.82rem;">Total keluar laci hari ini: <strong class="text-danger num">${rp(totalExp)}</strong></p>
        <div class="scroll"><table class="table table-sm align-middle mb-0">
-         <tr><th>Keterangan</th><th class="r">Nominal</th></tr>` +
+         <tr><th>Keterangan</th><th class="r">Nominal</th><th class="r">Bukti</th></tr>` +
          expenses.map(x => `<tr>
            <td>${esc(x.description)} <span class="muted" style="font-size:0.75rem;">(${esc(KAS_CAT[x.category] || x.category)})</span></td>
            <td class="r num text-danger fw-semibold">-${rp(x.amount)}</td>
+           <td class="r">${x.receipt_url ? `<button type="button" class="btn btn-outline-secondary btn-sm" data-view-img="${esc(x.receipt_url)}" data-img-title="Struk: ${esc(x.description)}"><i class="bi bi-image"></i></button>` : '<span class="muted">—</span>'}</td>
          </tr>`).join('') +
        `</table></div>`
     : '<p class="muted mb-0 text-center" style="font-size:0.82rem;">Belum ada pengeluaran dari laci hari ini.</p>';
@@ -735,6 +1110,11 @@ $('#form-kasir-expense').addEventListener('submit', e => {
     const amount = Number($('#kasir-exp-amount').value);
     const description = $('#kasir-exp-desc').value.trim();
     if (!amount || amount <= 0 || !description) return;
+    const file = $('#kasir-exp-receipt').files?.[0];
+    let receiptUrl = null;
+    if (file) {
+      receiptUrl = await uploadPhotoToStorage(file, 'receipts');
+    }
     ok(await db.from('cash_entries').insert({
       type: 'expense',
       amount,
@@ -743,9 +1123,11 @@ $('#form-kasir-expense').addEventListener('submit', e => {
       wallet: 'kas_kasir',
       category: 'pengeluaran_kasir',
       user_id: state.profile.id,
+      receipt_url: receiptUrl,
     }));
     $('#kasir-exp-amount').value = '';
     $('#kasir-exp-desc').value = '';
+    $('#kasir-exp-receipt').value = '';
     toast('Pengeluaran laci kasir tercatat');
     await loadTodayKasirExpenses();
     renderShiftUI();
@@ -1294,10 +1676,67 @@ $('#opname-history').addEventListener('click', e => {
 });
 
 /* ---------- LAPORAN (PEMILIK) ---------- */
+function renderShiftMonitor(shift, photos) {
+  const box = $('#owner-shift-monitor');
+  if (!shift) {
+    box.innerHTML = '<p class="muted mb-0">Belum ada shift yang dibuka pada tanggal ini.</p>';
+    return;
+  }
+  const isClosed = !!shift.closed_at;
+  const openPhotos = (photos || []).filter(p => p.phase === 'open');
+  const closePhotos = (photos || []).filter(p => p.phase === 'close');
+  const diff = isClosed ? Number(shift.closing_cash || 0) - Number(shift.expected_cash || 0) : 0;
+
+  const renderPhotoCards = (list, emptyText) => list.length
+    ? `<div class="shift-gallery-grid mt-2">${list.map(p => {
+        const areaLbl = SHIFT_AREAS.find(a => a[0] === p.area)?.[1] || p.area;
+        return `<div class="shift-photo-card" data-view-img="${esc(p.photo_url)}" data-img-title="${esc(areaLbl)} (${p.phase === 'open' ? 'Buka' : 'Tutup'} Shift · ${esc(p.cashier_name)})">
+          <img src="${esc(p.photo_url)}" alt="${esc(areaLbl)}" loading="lazy">
+          <div class="shift-photo-meta">
+            <strong>${esc(areaLbl)}</strong>
+            <span><i class="bi bi-person"></i> ${esc(p.cashier_name)} · ${timeJkt(p.taken_at)}</span>
+            ${p.location_text ? `<span class="text-truncate"><i class="bi bi-geo-alt"></i> ${esc(p.location_text)}</span>` : ''}
+          </div>
+        </div>`;
+      }).join('')}</div>`
+    : `<p class="muted mt-2 mb-0" style="font-size:0.82rem;">${emptyText}</p>`;
+
+  box.innerHTML = `
+    <div class="row-between mb-2">
+      <div class="d-flex flex-wrap align-items-center gap-2">
+        <span class="status-pill ${isClosed ? 'ok' : 'warn'}">
+          <i class="bi ${isClosed ? 'bi-lock-fill' : 'bi-unlock-fill'}"></i>
+          ${isClosed ? 'Shift Sudah Ditutup' : 'Shift Sedang Berjalan'}
+        </span>
+        <span class="muted" style="font-size:0.84rem;">
+          Buka: <strong>${esc(shift.opened_by_name || '-')}</strong> (${timeJkt(shift.opened_at)}) · Modal <strong>${rp(shift.opening_cash)}</strong>
+        </span>
+      </div>
+      ${isClosed ? `<span class="muted" style="font-size:0.84rem;">
+        Tutup: <strong>${esc(shift.closed_by_name || '-')}</strong> (${timeJkt(shift.closed_at)}) ·
+        Fisik <strong>${rp(shift.closing_cash)}</strong> / Seharusnya <strong>${rp(shift.expected_cash)}</strong>
+        (<span class="${diff >= 0 ? 'text-success' : 'text-danger'} fw-bold">${diff >= 0 ? '+' : ''}${rp(diff)}</span>)
+      </span>` : ''}
+    </div>
+    ${shift.note ? `<div class="muted mb-2" style="font-size:0.82rem;"><i class="bi bi-chat-left-text"></i> Catatan Buka: ${esc(shift.note)}</div>` : ''}
+    ${shift.closing_note ? `<div class="muted mb-2" style="font-size:0.82rem;"><i class="bi bi-chat-left-text"></i> Catatan Tutup: ${esc(shift.closing_note)}</div>` : ''}
+    <div class="mt-2">
+      <strong style="font-size:0.85rem;"><i class="bi bi-sunrise text-warning"></i> Foto Kondisi Buka Shift</strong>
+      ${renderPhotoCards(openPhotos, 'Belum ada foto kondisi buka shift.')}
+    </div>
+    ${isClosed || closePhotos.length ? `
+      <div class="mt-3 pt-2" style="border-top:1px dashed var(--line);">
+        <strong style="font-size:0.85rem;"><i class="bi bi-sunset text-danger"></i> Foto Kondisi Tutup Shift</strong>
+        ${renderPhotoCards(closePhotos, 'Belum ada foto kondisi tutup shift.')}
+      </div>
+    ` : ''}
+  `;
+}
+
 function renderRepCashTable(c) {
   const rows = state.repWallet === 'all' ? c : c.filter(x => (x.wallet || 'kas_kasir') === state.repWallet);
   $('#rep-cash').innerHTML = rows.length
-    ? '<div class="scroll"><table class="table table-sm table-hover align-middle mb-0"><tr><th>Sumber</th><th>Kategori</th><th>Keterangan</th><th class="r">Jumlah</th></tr>' +
+    ? '<div class="scroll"><table class="table table-sm table-hover align-middle mb-0"><tr><th>Sumber</th><th>Kategori</th><th>Keterangan</th><th class="r">Jumlah</th><th class="r">Bukti</th></tr>' +
       rows.map(x => {
         const w = x.wallet || 'kas_kasir';
         const isInc = x.type === 'income';
@@ -1308,6 +1747,7 @@ function renderRepCashTable(c) {
           <td><span class="muted" style="font-size:0.78rem;">${esc(catLbl)}</span></td>
           <td>${esc(x.description)}${extra}</td>
           <td class="r num fw-semibold ${isInc ? 'text-success' : 'text-danger'}">${isInc ? '+' : '-'}${rp(x.amount)}</td>
+          <td class="r">${x.receipt_url ? `<button type="button" class="btn btn-outline-secondary btn-sm" data-view-img="${esc(x.receipt_url)}" data-img-title="Struk: ${esc(x.description)}"><i class="bi bi-image"></i></button>` : '<span class="muted">—</span>'}</td>
         </tr>`;
       }).join('') +
       '</table></div>'
@@ -1329,7 +1769,7 @@ async function loadOwnerFinances(monthPrefix) {
 
   const [finRes, profRes] = await Promise.all([
     db.from('cash_entries')
-      .select('id,entry_date,type,amount,description,wallet,category,employee_name')
+      .select('id,entry_date,type,amount,description,wallet,category,employee_name,receipt_url')
       .gte('entry_date', startMonth)
       .lt('entry_date', nextMonth)
       .in('category', ['gaji', 'operasional_owner', 'belanja_bahan', 'setor_tarik', 'lainnya'])
@@ -1353,7 +1793,10 @@ async function loadOwnerFinances(monthPrefix) {
           <td><span class="status-pill ${x.category === 'gaji' ? 'warn' : (isInc ? 'ok' : 'err')}">${esc(catLbl)}</span></td>
           <td>${x.employee_name ? `<strong>${esc(x.employee_name)}</strong> · ` : ''}${esc(x.description)}</td>
           <td class="r num fw-semibold ${isInc ? 'text-success' : 'text-danger'}">${isInc ? '+' : '-'}${rp(x.amount)}</td>
-          <td class="r"><button type="button" class="btn btn-outline-secondary btn-sm" data-del-cash="${x.id}" title="Hapus catatan"><i class="bi bi-trash"></i></button></td>
+          <td class="r" style="white-space:nowrap;">
+            ${x.receipt_url ? `<button type="button" class="btn btn-outline-secondary btn-sm me-1" data-view-img="${esc(x.receipt_url)}" data-img-title="Struk: ${esc(x.description)}" title="Lihat struk"><i class="bi bi-image"></i></button>` : ''}
+            <button type="button" class="btn btn-outline-secondary btn-sm" data-del-cash="${x.id}" title="Hapus catatan"><i class="bi bi-trash"></i></button>
+          </td>
         </tr>`;
       }).join('') +
       '</table></div>'
@@ -1372,12 +1815,19 @@ async function renderLaporan() {
     db.from('cash_entries').select('*').eq('entry_date', d).order('id'),
     db.from('sale_items').select('qty,subtotal,menus(name),sales!inner(sold_at)').gte('sales.sold_at', s).lt('sales.sold_at', e),
     db.from('sales').select('id,total,payment_method').gte('sold_at', s).lt('sold_at', e),
-    db.from('cash_shifts').select('opening_cash').eq('shift_date', d).maybeSingle(),
+    db.from('cash_shifts').select('*').eq('shift_date', d).maybeSingle(),
   ]);
   const c = ok(cash);
   const it = ok(items);
   const sd = ok(salesDay);
   state.lastRepCash = c;
+
+  let shiftPhotos = [];
+  if (shiftDay.data?.id) {
+    const spRes = await db.from('shift_photos').select('*').eq('shift_id', shiftDay.data.id).order('id');
+    if (!spRes.error) shiftPhotos = spRes.data || [];
+  }
+  renderShiftMonitor(shiftDay.data || null, shiftPhotos);
 
   const cashSum = sd.filter(x => (x.payment_method || 'cash') === 'cash').reduce((a, x) => a + Number(x.total), 0);
   const qrisSum = sd.filter(x => x.payment_method === 'qris').reduce((a, x) => a + Number(x.total), 0);
@@ -1472,6 +1922,11 @@ $('#form-payroll').addEventListener('submit', e => {
 $('#form-expense').addEventListener('submit', e => {
   e.preventDefault();
   guard(async () => {
+    const file = $('#exp-receipt').files?.[0];
+    let receiptUrl = null;
+    if (file) {
+      receiptUrl = await uploadPhotoToStorage(file, 'receipts');
+    }
     ok(await db.from('cash_entries').insert({
       type: 'expense',
       amount: Number($('#exp-amount').value),
@@ -1480,9 +1935,11 @@ $('#form-expense').addEventListener('submit', e => {
       wallet: 'kas_owner',
       category: $('#exp-cat').value || 'operasional_owner',
       user_id: state.profile.id,
+      receipt_url: receiptUrl,
     }));
     $('#exp-amount').value = '';
     $('#exp-desc').value = '';
+    $('#exp-receipt').value = '';
     toast('Pengeluaran owner tersimpan');
     await renderLaporan();
   });
@@ -1515,8 +1972,54 @@ $('#owner-finance-list').addEventListener('click', e => {
   });
 });
 
-/* ---------- PENGATURAN (PEMILIK) ---------- */
+/* ---------- PENGATURAN (PROFIL & PEMILIK) ---------- */
+function renderReceiptSettingsPreview() {
+  const box = $('#receipt-settings-preview');
+  if (!box) return;
+  const name = $('#set-cafe-name').value.trim() || 'BREW AND BLOOM';
+  const sub = $('#set-cafe-sub').value.trim();
+  const phone = $('#set-cafe-phone').value.trim();
+  const footer = esc($('#set-rc-footer').value || '').replace(/\n/g, '<br>');
+  const showCashier = $('#set-rc-cashier').checked;
+  const showMethod = $('#set-rc-method').checked;
+
+  box.innerHTML = `
+    <div class="rc-head">
+      <h4>${esc(name)}</h4>
+      ${sub ? `<div>${esc(sub)}</div>` : ''}
+      ${phone ? `<div>${esc(phone)}</div>` : ''}
+    </div>
+    <div class="rc-meta">
+      <div class="rc-row"><span>No. Struk</span><span>#128</span></div>
+      <div class="rc-row"><span>Tanggal</span><span>23/12/2026 10:15</span></div>
+      ${showCashier ? `<div class="rc-row"><span>Kasir</span><span>${esc(state.profile?.name || 'Budi')}</span></div>` : ''}
+    </div>
+    <div class="rc-items">
+      <div><strong>Caramel Latte</strong></div>
+      <div class="rc-row"><span>1 × Rp22.000</span><span>Rp22.000</span></div>
+    </div>
+    <div class="rc-row fw-bold"><span>TOTAL</span><span>Rp22.000</span></div>
+    ${showMethod ? '<div class="rc-row mt-1"><span>Metode Bayar</span><span>QRIS</span></div>' : ''}
+    <div class="rc-foot">${footer || 'Terima kasih!'}</div>
+  `;
+}
+
 function renderAtur() {
+  $('#prof-name').value = state.profile?.name || '';
+  $('#prof-email').value = state.userEmail || '';
+  $('#prof-role').value = state.profile?.role === 'owner' ? 'Pemilik (Owner)' : 'Karyawan (Barista/Kasir)';
+
+  if (state.profile?.role !== 'owner') return Promise.resolve();
+
+  const cfg = state.appSettings || {};
+  $('#set-cafe-name').value = cfg.cafe_name || 'BREW AND BLOOM';
+  $('#set-cafe-sub').value = cfg.cafe_subtitle || '';
+  $('#set-cafe-phone').value = cfg.cafe_phone || '';
+  $('#set-rc-footer').value = cfg.receipt_footer || '';
+  $('#set-rc-cashier').checked = cfg.receipt_show_cashier !== false;
+  $('#set-rc-method').checked = cfg.receipt_show_method !== false;
+  renderReceiptSettingsPreview();
+
   $('#tbl-menu').innerHTML =
     '<tr><th>Menu</th><th>Harga Jual (Rp)</th><th class="r">HPP Total</th><th class="r">Margin</th><th>Aktif</th><th class="r">Aksi</th></tr>' +
     state.menus.map(m => {
@@ -1716,5 +2219,40 @@ async function loadUsersList() {
       '</table></div>'
     : '';
 }
+
+$('#form-my-profile').addEventListener('submit', e => {
+  e.preventDefault();
+  guard(async () => {
+    const newName = $('#prof-name').value.trim();
+    if (newName.length < 2) return toast('Nama minimal 2 karakter', true);
+    ok(await db.rpc('update_my_profile', { p_name: newName }));
+    state.profile.name = newName;
+    $('#who-name').textContent = newName;
+    $('#who-avatar').textContent = newName.charAt(0).toUpperCase();
+    toast('Profil berhasil diperbarui');
+  });
+});
+
+['#set-cafe-name', '#set-cafe-sub', '#set-cafe-phone', '#set-rc-footer', '#set-rc-cashier', '#set-rc-method'].forEach(sel => {
+  $(sel)?.addEventListener('input', renderReceiptSettingsPreview);
+  $(sel)?.addEventListener('change', renderReceiptSettingsPreview);
+});
+
+$('#form-receipt-settings').addEventListener('submit', e => {
+  e.preventDefault();
+  guard(async () => {
+    const payload = {
+      cafe_name: $('#set-cafe-name').value.trim() || 'BREW AND BLOOM',
+      cafe_subtitle: $('#set-cafe-sub').value.trim(),
+      cafe_phone: $('#set-cafe-phone').value.trim(),
+      receipt_footer: $('#set-rc-footer').value.trim(),
+      receipt_show_cashier: $('#set-rc-cashier').checked,
+      receipt_show_method: $('#set-rc-method').checked,
+    };
+    ok(await db.from('app_settings').update(payload).eq('id', 1));
+    state.appSettings = { ...state.appSettings, ...payload };
+    toast('Pengaturan kafe & struk tersimpan');
+  });
+});
 
 boot();
