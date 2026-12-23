@@ -163,6 +163,9 @@
 
           <div class="cart-panel">
             <h3 class="section-title mb-2"><i class="bi bi-bag-check"></i> Pesanan</h3>
+            <label class="field mb-2">Nama Pelanggan / Meja
+              <input type="text" id="cart-customer" placeholder="Contoh: Andi / Meja 3">
+            </label>
             <div id="cart"></div>
             <div class="total-bar">
               <span>Total</span>
@@ -171,10 +174,30 @@
             <button type="button" id="btn-checkout" class="btn btn-primary w-100" disabled>
               <i class="bi bi-credit-card"></i> Checkout &amp; Bayar
             </button>
-            <button type="button" id="btn-clear-cart" class="btn btn-outline-secondary w-100 mt-2">
+            <div class="row g-2 mt-1">
+              <div class="col-6">
+                <button type="button" id="btn-pay-later" class="btn btn-outline-secondary w-100 btn-sm" disabled>
+                  <i class="bi bi-hourglass-split"></i> Bayar Nanti
+                </button>
+              </div>
+              <div class="col-6">
+                <button type="button" id="btn-split-cart" class="btn btn-outline-secondary w-100 btn-sm" disabled>
+                  <i class="bi bi-scissors"></i> Split Bill
+                </button>
+              </div>
+            </div>
+            <button type="button" id="btn-clear-cart" class="btn btn-outline-secondary btn-sm w-100 mt-2">
               Kosongkan Pesanan
             </button>
           </div>
+        </div>
+
+        <div id="open-bills-section" class="mt-4" hidden>
+          <div class="row-between mb-2">
+            <h3 class="section-title m-0"><i class="bi bi-hourglass-split text-warning"></i> Tagihan Belum Lunas (Bayar Nanti)</h3>
+            <span id="open-bills-count" class="status-pill warn">0 tagihan</span>
+          </div>
+          <div id="open-bills-list" class="open-bills-grid"></div>
         </div>
 
         <div class="row g-3 mt-3">
@@ -754,6 +777,58 @@
         <button type="button" id="close-shift-cancel" class="btn btn-outline-secondary">Batal</button>
         <button type="submit" id="btn-submit-close-shift" class="btn btn-primary">
           <i class="bi bi-check2-square"></i> Simpan &amp; Tutup Shift
+        </button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- DIALOG: SPLIT BILL (PISAH TAGIHAN) -->
+  <dialog id="dlg-split-bill" style="max-width:500px;">
+    <form id="form-split-bill" onsubmit="return false;">
+      <div class="row-between">
+        <div>
+          <h3 class="mb-0" style="font-size:1.15rem;"><i class="bi bi-scissors text-success"></i> Split Bill</h3>
+          <small id="split-cust-label" class="muted"></small>
+        </div>
+        <button type="button" id="split-close-x" class="btn btn-outline-secondary btn-icon"><i class="bi bi-x-lg"></i></button>
+      </div>
+
+      <div class="auth-tabs" id="split-mode-tabs">
+        <button type="button" class="active" data-split-mode="item">Pilih per Item</button>
+        <button type="button" data-split-mode="equal">Hitung Bagi Rata</button>
+      </div>
+
+      <div id="split-item-box">
+        <p class="muted mb-2" style="font-size:0.82rem;">Pilih jumlah item yang ingin dibayar sekarang. Sisa item tetap tersimpan.</p>
+        <div id="split-items-list" class="checkout-summary" style="max-height:240px;"></div>
+      </div>
+
+      <div id="split-equal-box" hidden>
+        <label class="field">Bagi Rata Berapa Orang?
+          <input type="number" id="split-people" min="2" max="20" value="2">
+        </label>
+        <div class="p-3 rounded mt-2 text-center" style="background:var(--surface-2);border:1px solid var(--line);">
+          <div class="muted" style="font-size:0.82rem;">Patungan per Orang</div>
+          <strong id="split-per-person" class="num text-success" style="font-size:1.35rem;">Rp0</strong>
+          <div id="split-equal-note" class="muted mt-1" style="font-size:0.78rem;"></div>
+        </div>
+      </div>
+
+      <div class="p-2 rounded" style="background:var(--surface-2);border:1px solid var(--line);font-size:0.86rem;">
+        <div class="row-between">
+          <span>Dibayar Sekarang</span>
+          <strong id="split-pay-total" class="num text-success">Rp0</strong>
+        </div>
+        <div class="row-between mt-1">
+          <span class="muted">Sisa Tagihan</span>
+          <strong id="split-rem-total" class="num">Rp0</strong>
+        </div>
+      </div>
+
+      <div class="row-between mt-1">
+        <button type="button" id="split-cancel" class="btn btn-outline-secondary">Batal</button>
+        <button type="button" id="btn-split-proceed" class="btn btn-primary" disabled>
+          <i class="bi bi-credit-card"></i> Bayar Bagian Ini
         </button>
       </div>
     </form>

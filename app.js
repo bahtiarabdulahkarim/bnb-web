@@ -45,6 +45,9 @@ const state = {
   ownerFinTab: 'payroll',
   openPhotos: {},
   closePhotos: {},
+  openBills: [],
+  checkoutCtx: null,
+  splitCtx: null,
   appSettings: {
     cafe_name: 'BREW AND BLOOM',
     cafe_subtitle: 'Kafe Usaha Keluarga · Wonogiri',
@@ -495,7 +498,7 @@ async function renderKasir() {
   stockWarnings();
   renderMenuGrid();
   renderCart();
-  await Promise.all([loadTodaySales(), loadTodayKasirExpenses()]);
+  await Promise.all([loadTodaySales(), loadTodayKasirExpenses(), loadOpenBills()]);
   renderShiftUI();
 }
 
@@ -876,18 +879,287 @@ function renderCart() {
 
   const total = rows.reduce((s, { m, q }) => s + m.price * q, 0);
   $('#cart-total').textContent = rp(total);
-  $('#btn-checkout').disabled = rows.length === 0;
+  const empty = rows.length === 0;
+  $('#btn-checkout').disabled = empty;
+  $('#btn-pay-later').disabled = empty;
+  $('#btn-split-cart').disabled = empty;
 }
 
 $('#btn-clear-cart').addEventListener('click', () => {
   state.cart = {};
+  $('#cart-customer').value = '';
   renderMenuGrid();
   renderCart();
+});
+
+/* ---------- BAYAR NANTI (OPEN BILLS) & SPLIT BILL ---------- */
+const dlgSplit = $('#dlg-split-bill');
+
+async function loadOpenBills() {
+  const res = await db.from('open_bills').select('*').order('created_at', { ascending: false });
+  if (res.error) {
+    $('#open-bills-section').hidden = true;
+    return;
+  }
+  const bills = res.data || [];
+  state.openBills = bills;
+  $('#open-bills-section').hidden = bills.length === 0;
+  $('#open-bills-count').textContent = `${bills.length} tagihan`;
+  $('#open-bills-list').innerHTML = bills.map(b => {
+    const itemsHtml = (b.items || []).map(it =>
+      `<div class="d-flex justify-content-between" style="font-size:0.82rem;">
+        <span>${esc(it.name)} ×${it.qty}</span>
+        <span class="num">${rp(it.price * it.qty)}</span>
+      </div>`
+    ).join('');
+    return `<div class="card-box open-bill-card">
+      <div class="row-between mb-2">
+        <div>
+          <strong style="font-size:0.96rem;"><i class="bi bi-person-fill text-warning"></i> ${esc(b.customer_name)}</strong>
+          <div class="muted" style="font-size:0.75rem;">${timeJkt(b.created_at)} · Kasir: ${esc(b.cashier_name || '-')}</div>
+        </div>
+        <strong class="num text-success" style="font-size:1.05rem;">${rp(b.total)}</strong>
+      </div>
+      <div class="mb-3 d-grid gap-1">${itemsHtml}</div>
+      <div class="d-flex flex-wrap gap-2">
+        <button type="button" class="btn btn-primary btn-sm flex-fill" data-bill-pay="${b.id}">
+          <i class="bi bi-credit-card"></i> Bayar Lunas
+        </button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-bill-split="${b.id}">
+          <i class="bi bi-scissors"></i> Split
+        </button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-bill-edit="${b.id}" title="Muat ke keranjang / tambah pesanan">
+          <i class="bi bi-pencil"></i>
+        </button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-bill-del="${b.id}" title="Hapus tagihan">
+          <i class="bi bi-trash"></i>
+        </button>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+$('#btn-pay-later').addEventListener('click', () => {
+  if (!state.todayShift) {
+    toast('Buka kasir terlebih dahulu sebelum menyimpan pesanan!', true);
+    $('#shift-opening').focus();
+    return;
+  }
+  const rows = cartRows();
+  if (!rows.length) return;
+  let cust = $('#cart-customer').value.trim();
+  if (!cust) {
+    cust = prompt('Masukkan Nama Pelanggan / Nomor Meja untuk Bayar Nanti:', '');
+    if (cust === null) return;
+    cust = cust.trim();
+    if (!cust) return toast('Nama pelanggan wajib diisi untuk Bayar Nanti', true);
+  }
+  guard(async () => {
+    const items = rows.map(({ m, q }) => ({ menu_id: m.id, name: m.name, price: Number(m.price), qty: q }));
+    const total = rows.reduce((s, { m, q }) => s + Number(m.price) * q, 0);
+    ok(await db.from('open_bills').insert({
+      user_id: state.profile.id,
+      cashier_name: state.profile.name,
+      customer_name: cust,
+      items,
+      total,
+    }));
+    state.cart = {};
+    $('#cart-customer').value = '';
+    toast(`Pesanan "${cust}" disimpan ke Bayar Nanti`);
+    renderMenuGrid();
+    renderCart();
+    await loadOpenBills();
+  });
+});
+
+$('#open-bills-list').addEventListener('click', e => {
+  const payBtn = e.target.closest('[data-bill-pay]');
+  if (payBtn) {
+    const bill = state.openBills.find(b => b.id === Number(payBtn.dataset.billPay));
+    if (!bill) return;
+    openCheckoutModal({
+      mode: 'bill',
+      billId: bill.id,
+      customerName: bill.customer_name,
+      rows: (bill.items || []).map(it => ({ m: { id: it.menu_id, name: it.name, price: Number(it.price) }, q: it.qty })),
+    });
+    return;
+  }
+  const splitBtn = e.target.closest('[data-bill-split]');
+  if (splitBtn) {
+    const bill = state.openBills.find(b => b.id === Number(splitBtn.dataset.billSplit));
+    if (bill) openSplitModal({ mode: 'bill', billId: bill.id, customerName: bill.customer_name, items: bill.items || [] });
+    return;
+  }
+  const editBtn = e.target.closest('[data-bill-edit]');
+  if (editBtn) {
+    const bill = state.openBills.find(b => b.id === Number(editBtn.dataset.billEdit));
+    if (!bill) return;
+    if (Object.keys(state.cart).length && !confirm('Keranjang saat ini tidak kosong. Timpa dengan pesanan ini?')) return;
+    guard(async () => {
+      state.cart = {};
+      (bill.items || []).forEach(it => { state.cart[it.menu_id] = it.qty; });
+      $('#cart-customer').value = bill.customer_name;
+      ok(await db.from('open_bills').delete().eq('id', bill.id));
+      toast(`Pesanan "${bill.customer_name}" dimuat ke keranjang`);
+      renderMenuGrid();
+      renderCart();
+      await loadOpenBills();
+    });
+    return;
+  }
+  const delBtn = e.target.closest('[data-bill-del]');
+  if (delBtn) {
+    const bill = state.openBills.find(b => b.id === Number(delBtn.dataset.billDel));
+    if (!bill || !confirm(`Hapus tagihan belum lunas "${bill.customer_name}"?`)) return;
+    guard(async () => {
+      ok(await db.from('open_bills').delete().eq('id', bill.id));
+      toast('Tagihan dihapus');
+      await loadOpenBills();
+    });
+  }
+});
+
+function setSplitMode(mode) {
+  if (!state.splitCtx) return;
+  state.splitCtx.tab = mode;
+  $$('#split-mode-tabs button').forEach(b => b.classList.toggle('active', b.dataset.splitMode === mode));
+  $('#split-item-box').hidden = mode !== 'item';
+  $('#split-equal-box').hidden = mode !== 'equal';
+  updateSplitSummary();
+}
+
+function updateSplitSummary() {
+  const ctx = state.splitCtx;
+  if (!ctx) return;
+  const fullTotal = ctx.items.reduce((s, it) => s + Number(it.price) * it.qty, 0);
+  if (ctx.tab === 'equal') {
+    const ppl = Math.max(2, Number($('#split-people').value) || 2);
+    const perPerson = Math.ceil(fullTotal / ppl);
+    $('#split-per-person').textContent = rp(perPerson);
+    $('#split-equal-note').textContent = `Total ${rp(fullTotal)} ÷ ${ppl} orang`;
+    $('#split-pay-total').textContent = rp(fullTotal);
+    $('#split-rem-total').textContent = rp(0);
+    $('#btn-split-proceed').disabled = false;
+    $('#btn-split-proceed').innerHTML = '<i class="bi bi-credit-card"></i> Bayar Penuh Sekarang';
+    return;
+  }
+  let paySum = 0;
+  ctx.items.forEach(it => {
+    const q = ctx.selected[it.menu_id] || 0;
+    paySum += Number(it.price) * q;
+  });
+  $('#split-pay-total').textContent = rp(paySum);
+  $('#split-rem-total').textContent = rp(Math.max(0, fullTotal - paySum));
+  $('#btn-split-proceed').disabled = paySum <= 0;
+  $('#btn-split-proceed').innerHTML = '<i class="bi bi-credit-card"></i> Bayar Bagian Ini';
+}
+
+function openSplitModal(ctx) {
+  if (!state.todayShift) {
+    toast('Buka kasir terlebih dahulu!', true);
+    return;
+  }
+  const selected = {};
+  ctx.items.forEach(it => { selected[it.menu_id] = 0; });
+  state.splitCtx = { ...ctx, selected, tab: 'item' };
+  $('#split-cust-label').textContent = ctx.customerName ? `Pelanggan: ${ctx.customerName}` : 'Pesanan Keranjang';
+  $('#split-items-list').innerHTML = ctx.items.map(it => `
+    <div class="cart-row">
+      <span class="n">${esc(it.name)} <span class="muted">(maks ${it.qty})</span></span>
+      <button type="button" class="qty-btn" data-sp-act="minus" data-sp-id="${it.menu_id}">−</button>
+      <strong class="num" id="sp-qty-${it.menu_id}" style="min-width:20px;text-align:center;">0</strong>
+      <button type="button" class="qty-btn" data-sp-act="plus" data-sp-id="${it.menu_id}">+</button>
+      <span class="sub num" id="sp-sub-${it.menu_id}">Rp0</span>
+    </div>
+  `).join('');
+  setSplitMode('item');
+  dlgSplit.showModal();
+}
+
+$('#split-items-list').addEventListener('click', e => {
+  const b = e.target.closest('button[data-sp-act]');
+  if (!b || !state.splitCtx) return;
+  const id = Number(b.dataset.spId);
+  const item = state.splitCtx.items.find(x => Number(x.menu_id) === id);
+  if (!item) return;
+  const cur = state.splitCtx.selected[id] || 0;
+  const next = b.dataset.spAct === 'plus' ? Math.min(item.qty, cur + 1) : Math.max(0, cur - 1);
+  state.splitCtx.selected[id] = next;
+  $(`#sp-qty-${id}`).textContent = next;
+  $(`#sp-sub-${id}`).textContent = rp(Number(item.price) * next);
+  updateSplitSummary();
+});
+
+$('#split-mode-tabs').addEventListener('click', e => {
+  const b = e.target.closest('button[data-split-mode]');
+  if (b) setSplitMode(b.dataset.splitMode);
+});
+$('#split-people').addEventListener('input', updateSplitSummary);
+$('#split-close-x').addEventListener('click', () => dlgSplit.close());
+$('#split-cancel').addEventListener('click', () => dlgSplit.close());
+
+$('#btn-split-cart').addEventListener('click', () => {
+  const rows = cartRows();
+  if (!rows.length) return;
+  openSplitModal({
+    mode: 'cart',
+    customerName: $('#cart-customer').value.trim(),
+    items: rows.map(({ m, q }) => ({ menu_id: m.id, name: m.name, price: Number(m.price), qty: q })),
+  });
+});
+
+$('#btn-split-proceed').addEventListener('click', () => {
+  const ctx = state.splitCtx;
+  if (!ctx) return;
+  let chosenRows = [];
+  if (ctx.tab === 'equal') {
+    chosenRows = ctx.items.map(it => ({ m: { id: it.menu_id, name: it.name, price: Number(it.price) }, q: it.qty }));
+  } else {
+    chosenRows = ctx.items
+      .filter(it => (ctx.selected[it.menu_id] || 0) > 0)
+      .map(it => ({ m: { id: it.menu_id, name: it.name, price: Number(it.price) }, q: ctx.selected[it.menu_id] }));
+  }
+  if (!chosenRows.length) return;
+  dlgSplit.close();
+  openCheckoutModal({
+    mode: ctx.mode === 'bill' ? (ctx.tab === 'equal' ? 'bill' : 'bill_split') : (ctx.tab === 'equal' ? 'cart' : 'cart_split'),
+    billId: ctx.billId,
+    customerName: ctx.customerName,
+    rows: chosenRows,
+  });
 });
 
 /* ---------- CHECKOUT (CASH / QRIS) & STRUK ---------- */
 const dlgCheckout = $('#dlg-checkout');
 const dlgReceipt = $('#dlg-receipt');
+
+function checkoutTotal() {
+  const rows = state.checkoutCtx?.rows || [];
+  return rows.reduce((s, { m, q }) => s + Number(m.price) * q, 0);
+}
+
+function openCheckoutModal(ctx) {
+  if (!state.todayShift) {
+    toast('Masukkan uang modal awal kasir terlebih dahulu sebelum bertransaksi!', true);
+    $('#shift-opening').focus();
+    return;
+  }
+  state.checkoutCtx = ctx;
+  const rows = ctx.rows || [];
+  if (!rows.length) return;
+  const total = checkoutTotal();
+  $('#checkout-items').innerHTML =
+    (ctx.customerName ? `<div class="ck-row pb-1 mb-1" style="border-bottom:1px dashed var(--line);"><span>Pelanggan</span><strong>${esc(ctx.customerName)}</strong></div>` : '') +
+    rows.map(({ m, q }) =>
+      `<div class="ck-row"><span>${esc(m.name)} ×${q}</span><strong class="num">${rp(Number(m.price) * q)}</strong></div>`
+    ).join('');
+  $('#checkout-total').textContent = rp(total);
+  $('#pay-cash-input').value = total;
+  setPayMethod('cash');
+  dlgCheckout.showModal();
+}
 
 function setPayMethod(method) {
   state.payMethod = method;
@@ -898,7 +1170,7 @@ function setPayMethod(method) {
 }
 
 function updateCashChange() {
-  const total = cartRows().reduce((s, { m, q }) => s + m.price * q, 0);
+  const total = checkoutTotal();
   const paid = Number($('#pay-cash-input').value) || 0;
   const diff = paid - total;
   const el = $('#pay-change');
@@ -912,21 +1184,13 @@ function updateCashChange() {
 }
 
 $('#btn-checkout').addEventListener('click', () => {
-  if (!state.todayShift) {
-    toast('Masukkan uang modal awal kasir terlebih dahulu sebelum bertransaksi!', true);
-    $('#shift-opening').focus();
-    return;
-  }
   const rows = cartRows();
   if (!rows.length) return;
-  const total = rows.reduce((s, { m, q }) => s + m.price * q, 0);
-  $('#checkout-items').innerHTML = rows.map(({ m, q }) =>
-    `<div class="ck-row"><span>${esc(m.name)} ×${q}</span><strong class="num">${rp(m.price * q)}</strong></div>`
-  ).join('');
-  $('#checkout-total').textContent = rp(total);
-  $('#pay-cash-input').value = total;
-  setPayMethod('cash');
-  dlgCheckout.showModal();
+  openCheckoutModal({
+    mode: 'cart',
+    customerName: $('#cart-customer').value.trim(),
+    rows,
+  });
 });
 
 $('#checkout-cancel').addEventListener('click', () => dlgCheckout.close());
@@ -939,7 +1203,7 @@ $('#pay-cash-input').addEventListener('input', updateCashChange);
 $('#pay-quick-btns').addEventListener('click', e => {
   const b = e.target.closest('button[data-quick]');
   if (!b) return;
-  const total = cartRows().reduce((s, { m, q }) => s + m.price * q, 0);
+  const total = checkoutTotal();
   $('#pay-cash-input').value = b.dataset.quick === 'exact' ? total : Number(b.dataset.quick);
   updateCashChange();
 });
@@ -947,9 +1211,10 @@ $('#pay-quick-btns').addEventListener('click', e => {
 $('#form-checkout').addEventListener('submit', e => {
   e.preventDefault();
   guard(async () => {
-    const rows = cartRows();
+    const ctx = state.checkoutCtx;
+    const rows = ctx?.rows || [];
     if (!rows.length) return;
-    const total = rows.reduce((s, { m, q }) => s + m.price * q, 0);
+    const total = checkoutTotal();
     const method = state.payMethod;
     const paid = method === 'qris' ? total : Number($('#pay-cash-input').value) || 0;
     if (method === 'cash' && paid < total) {
@@ -961,13 +1226,33 @@ $('#form-checkout').addEventListener('submit', e => {
     btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Memproses…';
     try {
       const items = rows.map(({ m, q }) => ({ menu_id: m.id, qty: q }));
-      const saleId = ok(await db.rpc('create_sale', {
-        p_items: items,
-        p_payment_method: method,
-        p_paid_amount: paid,
-      }));
+      let saleId;
+      if (ctx.mode === 'bill' || ctx.mode === 'bill_split') {
+        saleId = ok(await db.rpc('pay_open_bill', {
+          p_bill_id: ctx.billId,
+          p_items: items,
+          p_payment_method: method,
+          p_paid_amount: paid,
+        }));
+      } else {
+        saleId = ok(await db.rpc('create_sale', {
+          p_items: items,
+          p_payment_method: method,
+          p_paid_amount: paid,
+          p_customer_name: ctx.customerName || null,
+        }));
+        if (ctx.mode === 'cart_split') {
+          rows.forEach(({ m, q }) => {
+            const rem = (state.cart[m.id] || 0) - q;
+            if (rem <= 0) delete state.cart[m.id];
+            else state.cart[m.id] = rem;
+          });
+        } else {
+          state.cart = {};
+          $('#cart-customer').value = '';
+        }
+      }
       dlgCheckout.close();
-      state.cart = {};
       toast('Penjualan berhasil, stok terpotong otomatis');
       await loadMaster();
       await renderKasir();
@@ -983,7 +1268,7 @@ async function openReceipt(saleId) {
   const sale = ok(
     await db
       .from('sales')
-      .select('id,sold_at,total,payment_method,paid_amount,change_amount,sale_items(qty,price,subtotal,menus(name))')
+      .select('id,sold_at,total,payment_method,paid_amount,change_amount,customer_name,sale_items(qty,price,subtotal,menus(name))')
       .eq('id', saleId)
       .single()
   );
@@ -1009,6 +1294,7 @@ async function openReceipt(saleId) {
     <div class="rc-meta">
       <div class="rc-row"><span>No. Struk</span><span>#${sale.id}</span></div>
       <div class="rc-row"><span>Tanggal</span><span>${dateStr} ${timeStr}</span></div>
+      ${sale.customer_name ? `<div class="rc-row"><span>Pelanggan</span><span>${esc(sale.customer_name)}</span></div>` : ''}
       ${cfg.receipt_show_cashier !== false ? `<div class="rc-row"><span>Kasir</span><span>${esc(state.profile?.name || '-')}</span></div>` : ''}
     </div>
     <div class="rc-items">
@@ -1048,7 +1334,7 @@ async function loadTodaySales() {
   const rows = ok(
     await db
       .from('sales')
-      .select('id,sold_at,total,payment_method,sale_items(qty,menus(name))')
+      .select('id,sold_at,total,payment_method,customer_name,sale_items(qty,menus(name))')
       .gte('sold_at', s)
       .lt('sold_at', e)
       .order('sold_at', { ascending: false })
@@ -1062,9 +1348,10 @@ async function loadTodaySales() {
          <tr><th>Jam</th><th>Pesanan</th><th>Metode</th><th class="r">Total</th><th class="r">Struk</th></tr>` +
          rows.map(r => {
            const isQris = r.payment_method === 'qris';
+           const cust = r.customer_name ? `<div><small class="text-success fw-semibold"><i class="bi bi-person"></i> ${esc(r.customer_name)}</small></div>` : '';
            return `<tr>
              <td class="num">${timeJkt(r.sold_at)}</td>
-             <td>${(r.sale_items || []).map(i => `${esc(i.menus?.name)} ×${i.qty}`).join(', ')}</td>
+             <td>${cust}${(r.sale_items || []).map(i => `${esc(i.menus?.name)} ×${i.qty}`).join(', ')}</td>
              <td><span class="status-pill ${isQris ? 'ok' : 'warn'}">${isQris ? 'QRIS' : 'Tunai'}</span></td>
              <td class="r num fw-semibold">${rp(r.total)}</td>
              <td class="r"><button type="button" class="btn btn-outline-secondary btn-sm" data-receipt="${r.id}"><i class="bi bi-receipt"></i></button></td>

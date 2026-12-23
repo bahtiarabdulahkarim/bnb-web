@@ -1055,6 +1055,15 @@ body[data-role="staff"] [data-owner] {
   font-size: 0.82rem;
 }
 
+.open-bills-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+.open-bill-card {
+  border-left: 4px solid var(--warn);
+}
+
 /* ---------- RESPONSIVE (HP, TABLET, LAPTOP) ---------- */
 @media (max-width: 640px) {
   .appbar {
